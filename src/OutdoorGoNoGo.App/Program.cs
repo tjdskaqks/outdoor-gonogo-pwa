@@ -64,6 +64,55 @@ if (!app.Environment.IsDevelopment())
 app.MapGet("/health", (TimeProvider clock) =>
     Results.Ok(new HealthStatusResponse("ok", clock.GetUtcNow())));
 
+app.MapGet("/api/map/points", async (
+    string? activity,
+    SqliteSnapshotStore snapshotStore,
+    TimeProvider clock,
+    CancellationToken ct) =>
+{
+    var act = Labels.TryParseActivity(activity, out var parsed) ? parsed : Activity.Hiking;
+    var nowUtc = clock.GetUtcNow();
+    var nowKst = nowUtc.ToOffset(TimeSpan.FromHours(9));
+    var hourUtc = new DateTimeOffset(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, nowUtc.UtcDateTime.Day, nowUtc.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
+
+    Dictionary<string, ConditionSnapshot?> cache = new(StringComparer.OrdinalIgnoreCase);
+    List<MapPointDto> points = new(PoiCatalog.All.Count);
+
+    foreach (var poi in PoiCatalog.All)
+    {
+        if (!cache.TryGetValue(poi.SpotId, out var snap))
+        {
+            snap = await snapshotStore.GetAsync(poi.SpotId, hourUtc, ct);
+            cache[poi.SpotId] = snap;
+        }
+
+        var verdictSlug = "missing";
+        if (snap is not null && SpotCatalog.ById.TryGetValue(poi.SpotId, out var mapped))
+        {
+            var (_, sunset) = SunCalc.GetSunTimesKst(poi.Lat, poi.Lon, DateOnly.FromDateTime(nowKst.Date));
+            var poiSpot = mapped with { Id = poi.Id, Name = poi.Name, Lat = poi.Lat, Lon = poi.Lon, Terrain = poi.Terrain };
+            var report = VerdictEngine.Evaluate(act, poiSpot, snap with { Sunset = sunset }, nowKst, nowUtc);
+            verdictSlug = Labels.ToVerdictSlug(report.Verdict);
+        }
+
+        points.Add(new MapPointDto(
+            poi.Id,
+            poi.Name,
+            poi.SidoName,
+            poi.Lat,
+            poi.Lon,
+            Labels.ToTerrainLabelKo(poi.Terrain),
+            Labels.ToActivityLabelKo(poi.PrimaryActivity),
+            verdictSlug,
+            snap?.WindMs,
+            snap?.TempC,
+            poi.Terrain == Terrain.Coastal ? snap?.WaveM : null,
+            snap?.Pm25));
+    }
+
+    return Results.Ok(points);
+});
+
 app.MapGet("/api/push/vapid-public-key", async (SqliteVapidKeyStore vapidStore, CancellationToken ct) =>
 {
     var keys = await vapidStore.GetOrCreateAsync(ct);

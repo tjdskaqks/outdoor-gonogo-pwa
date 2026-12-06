@@ -131,6 +131,41 @@ public sealed class SqliteSnapshotStore(string dbPath) : IDisposable
         return JsonSerializer.Deserialize(payload, AppJsonContext.Default.ConditionSnapshot);
     }
 
+    public async Task<IReadOnlyList<ConditionSnapshot>> GetRangeAsync(
+        string spotId,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtc,
+        CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct);
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            """
+            SELECT payload
+            FROM snapshots
+            WHERE spot_id = $spotId AND target_hour >= $fromHour AND target_hour <= $toHour
+            ORDER BY target_hour ASC;
+            """;
+        cmd.Parameters.AddWithValue("$spotId", spotId);
+        cmd.Parameters.AddWithValue("$fromHour", FormatHourKey(fromUtc));
+        cmd.Parameters.AddWithValue("$toHour", FormatHourKey(toUtc));
+
+        List<ConditionSnapshot> list = [];
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var payload = reader.GetString(0);
+            var item = JsonSerializer.Deserialize(payload, AppJsonContext.Default.ConditionSnapshot);
+            if (item is not null)
+            {
+                list.Add(item);
+            }
+        }
+
+        return list;
+    }
+
     public async Task<bool> HasAnyAsync(CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct);
