@@ -486,5 +486,7 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Local SQLite snapshot database
-src/OutdoorGoNoGo.App/data/
+# Local SQLite snapshot database files
+*.db
+*.db-wal
+*.db-shm

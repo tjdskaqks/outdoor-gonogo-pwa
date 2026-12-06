@@ -1,7 +1,11 @@
+using System.Text;
 using OutdoorGoNoGo.App.Components;
 using OutdoorGoNoGo.App.Data;
+using OutdoorGoNoGo.App.Data.PublicApi;
 using OutdoorGoNoGo.App.Domain;
 using OutdoorGoNoGo.App.Push;
+
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,8 +22,25 @@ var dbPath = builder.Configuration["Storage:SqlitePath"]
 builder.Services.AddSingleton(_ => new SqliteSnapshotStore(dbPath));
 builder.Services.AddSingleton(_ => new SqlitePushSubscriptionStore(dbPath));
 
-// TODO(슬라이스 7): PublicApi:ServiceKey 존재 시 CompositePublicApiConditionSource로 전환
-builder.Services.AddSingleton<IConditionSource, SimulatedConditionSource>();
+var publicApiKey = builder.Configuration["PublicApi:ServiceKey"];
+if (string.IsNullOrWhiteSpace(publicApiKey))
+{
+    builder.Services.AddSingleton<IConditionSource, SimulatedConditionSource>();
+}
+else
+{
+    var khoaKey = builder.Configuration["PublicApi:KhoaServiceKey"] ?? publicApiKey;
+    builder.Services.AddHttpClient("Kma", static c => c.Timeout = TimeSpan.FromSeconds(10));
+    builder.Services.AddHttpClient("AirKorea", static c => c.Timeout = TimeSpan.FromSeconds(10));
+    builder.Services.AddHttpClient("Khoa", static c => c.Timeout = TimeSpan.FromSeconds(10));
+    builder.Services.AddHttpClient("Kfs", static c => c.Timeout = TimeSpan.FromSeconds(10));
+
+    builder.Services.AddSingleton(sp => new KmaForecastFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Kma"), publicApiKey));
+    builder.Services.AddSingleton(sp => new AirKoreaFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("AirKorea"), publicApiKey));
+    builder.Services.AddSingleton(sp => new KhoaOceanFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Khoa"), khoaKey));
+    builder.Services.AddSingleton(sp => new KfsFireRiskFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Kfs"), publicApiKey, sp.GetRequiredService<TimeProvider>()));
+    builder.Services.AddSingleton<IConditionSource, CompositePublicApiConditionSource>();
+}
 
 builder.Services.AddSingleton<PushNotificationQueue>();
 builder.Services.AddSingleton<VerdictTransitionDetector>();
