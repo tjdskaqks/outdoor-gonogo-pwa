@@ -315,6 +315,52 @@ public sealed class PublicApiFetchersTests : IDisposable
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public async Task KfsFetcher_UsesCapitalServiceKeyV2Endpoint_AndMapsBySidoName()
+    {
+        string? capturedUri = null;
+        const string json =
+            """
+            {
+              "response": {
+                "header": { "resultCode": "00", "resultMsg": "NORMAL SERVICE." },
+                "body": {
+                  "items": {
+                    "item": [
+                      { "doname": "부산광역시", "meanavg": 18 },
+                      { "doname": "강원특별자치도", "meanavg": 52 },
+                      { "doname": "충청북도", "meanavg": 41 }
+                    ]
+                  }
+                }
+              }
+            }
+            """;
+
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            capturedUri = req.RequestUri?.ToString();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero));
+        using var http = new HttpClient(handler);
+        var fetcher = new KfsFireRiskFetcher(http, "my-key", fakeTime);
+
+        var result = await fetcher.FetchAsync(SpotCatalog.All);
+
+        Assert.NotNull(capturedUri);
+        Assert.Contains("/forestPointV2/forestPointListSidoSearchV2?ServiceKey=my-key", capturedUri, StringComparison.Ordinal);
+
+        var ok = Assert.IsType<AgencyFetchResult<IReadOnlyDictionary<string, int?>>.Ok>(result);
+        Assert.Equal(18, ok.Data["busan-haeundae"]);
+        Assert.Equal(52, ok.Data["gangwon-seoraksan"]);
+        Assert.Equal(41, ok.Data["chungbuk-songnisan"]);
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

@@ -5,7 +5,9 @@ using OutdoorGoNoGo.App.Domain;
 namespace OutdoorGoNoGo.App.Data.PublicApi;
 
 /// <summary>
-/// 산림청 산불위험예보(forestPointV2) 페처 — 3시간 단위 캐시로 일 1,000건 한도 보호.
+/// 산림청 국립산림과학원 산불위험예보정보 V2 (15084817) 페처.
+/// 주의: 쿼리 파라미터는 반드시 대문자 'ServiceKey'를 사용해야 하며(소문자 시 400 NO_OPENAPI_SERVICE_ERROR),
+/// 3시간 단위 인메모리 캐시(일 8회)로 일 1,000건 한도를 보호합니다.
 /// </summary>
 public sealed class KfsFireRiskFetcher(HttpClient httpClient, string serviceKey, TimeProvider timeProvider)
 {
@@ -38,8 +40,9 @@ public sealed class KfsFireRiskFetcher(HttpClient httpClient, string serviceKey,
 
         try
         {
-            var url = $"https://apis.data.go.kr/1400377/forestPointV2/forestPointListSidoSearch" +
-                      $"?serviceKey={_encodedKey}&numOfRows=20&pageNo=1&_type=json&excludeForecast=0";
+            // excludeForecast=1: 최신 분석 시점의 17개 시도 산불위험지수를 1회 호출로 수집
+            var url = $"https://apis.data.go.kr/1400377/forestPointV2/forestPointListSidoSearchV2" +
+                      $"?ServiceKey={_encodedKey}&numOfRows=50&pageNo=1&_type=json&excludeForecast=1";
 
             using var response = await httpClient.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
@@ -56,12 +59,14 @@ public sealed class KfsFireRiskFetcher(HttpClient httpClient, string serviceKey,
             }
 
             var json = await response.Content.ReadAsStringAsync(ct);
-            var nationalMean = ParseMeanFireRisk(json);
+            var (bySido, fallbackMean) = ParseSidoFireRisks(json);
 
             Dictionary<string, int?> bySpot = new(spots.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var spot in spots)
             {
-                bySpot[spot.Id] = nationalMean;
+                bySpot[spot.Id] = bySido.TryGetValue(spot.SidoName, out var sidoRisk)
+                    ? sidoRisk
+                    : fallbackMean;
             }
 
             using (_cacheLock.EnterScope())
@@ -78,29 +83,77 @@ public sealed class KfsFireRiskFetcher(HttpClient httpClient, string serviceKey,
         }
     }
 
-    private static int? ParseMeanFireRisk(string json)
+    private static (Dictionary<string, int> BySido, int? FallbackMean) ParseSidoFireRisks(string json)
     {
+        Dictionary<string, int> bySido = new(StringComparer.Ordinal);
+        var sum = 0;
+        var count = 0;
+
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("response", out var resp)
             || !resp.TryGetProperty("body", out var body)
             || !body.TryGetProperty("items", out var items)
             || !items.TryGetProperty("item", out var itemElem))
         {
-            return null;
+            return (bySido, null);
         }
 
-        var first = itemElem.ValueKind == JsonValueKind.Array && itemElem.GetArrayLength() > 0
-            ? itemElem[0]
-            : itemElem;
-
-        if (first.ValueKind != JsonValueKind.Object || !first.TryGetProperty("meanavg", out var meanProp))
+        if (itemElem.ValueKind == JsonValueKind.Array)
         {
-            return null;
+            foreach (var elem in itemElem.EnumerateArray())
+            {
+                AccumulateItem(elem, bySido, ref sum, ref count);
+            }
+        }
+        else if (itemElem.ValueKind == JsonValueKind.Object)
+        {
+            AccumulateItem(itemElem, bySido, ref sum, ref count);
+        }
+
+        int? fallback = count > 0 ? (int)Math.Round(sum / (double)count) : null;
+        return (bySido, fallback);
+    }
+
+    private static void AccumulateItem(JsonElement elem, Dictionary<string, int> bySido, ref int sum, ref int count)
+    {
+        if (elem.ValueKind != JsonValueKind.Object || !elem.TryGetProperty("meanavg", out var meanProp))
+        {
+            return;
         }
 
         var raw = meanProp.ValueKind == JsonValueKind.String ? meanProp.GetString() : meanProp.ToString();
-        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var val)
-            ? (int)Math.Clamp(Math.Round(val), 0, 100)
-            : null;
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
+        {
+            return;
+        }
+
+        var risk = (int)Math.Clamp(Math.Round(val), 0, 100);
+        sum += risk;
+        count++;
+
+        if (elem.TryGetProperty("doname", out var doProp) && doProp.GetString() is { } doName)
+        {
+            var shortSido = NormalizeSidoName(doName);
+            if (!string.IsNullOrEmpty(shortSido))
+            {
+                bySido.TryAdd(shortSido, risk);
+            }
+        }
+    }
+
+    private static string NormalizeSidoName(string doName)
+    {
+        var trimmed = doName.Trim();
+        return trimmed switch
+        {
+            _ when trimmed.StartsWith("충청북", StringComparison.Ordinal) => "충북",
+            _ when trimmed.StartsWith("충청남", StringComparison.Ordinal) => "충남",
+            _ when trimmed.StartsWith("전라북", StringComparison.Ordinal) || trimmed.StartsWith("전북", StringComparison.Ordinal) => "전북",
+            _ when trimmed.StartsWith("전라남", StringComparison.Ordinal) => "전남",
+            _ when trimmed.StartsWith("경상북", StringComparison.Ordinal) => "경북",
+            _ when trimmed.StartsWith("경상남", StringComparison.Ordinal) => "경남",
+            _ when trimmed.Length >= 2 => trimmed[..2],
+            _ => trimmed
+        };
     }
 }
