@@ -10,9 +10,13 @@ namespace OutdoorGoNoGo.App.Data.PublicApi;
 public sealed class KfsFireRiskFetcher(HttpClient httpClient, string serviceKey, TimeProvider timeProvider)
 {
     private static readonly TimeSpan CacheWindow = TimeSpan.FromHours(3);
+    private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(10);
+    private readonly string _encodedKey = PublicApiKeyNormalizer.NormalizeForQuery(serviceKey);
     private readonly Lock _cacheLock = new();
     private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
     private IReadOnlyDictionary<string, int?>? _cachedData;
+    private DateTimeOffset _lastFailedAt = DateTimeOffset.MinValue;
+    private AgencyFetchResult<IReadOnlyDictionary<string, int?>>.Failed? _lastFailure;
 
     public async Task<AgencyFetchResult<IReadOnlyDictionary<string, int?>>> FetchAsync(
         IReadOnlyList<Spot> spots,
@@ -25,18 +29,30 @@ public sealed class KfsFireRiskFetcher(HttpClient httpClient, string serviceKey,
             {
                 return new AgencyFetchResult<IReadOnlyDictionary<string, int?>>.Ok(_cachedData);
             }
+
+            if (_lastFailure is not null && now - _lastFailedAt < FailureCooldown)
+            {
+                return _lastFailure;
+            }
         }
 
         try
         {
-            var url = $"https://apis.data.go.kr/1400377/forestPoint/forestPointListSidoSearch" +
-                      $"?serviceKey={Uri.EscapeDataString(serviceKey)}&numOfRows=20&pageNo=1&_type=json&excludeForecast=0";
+            var url = $"https://apis.data.go.kr/1400377/forestPointV2/forestPointListSidoSearch" +
+                      $"?serviceKey={_encodedKey}&numOfRows=20&pageNo=1&_type=json&excludeForecast=0";
 
             using var response = await httpClient.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
             {
                 var code = (int)response.StatusCode;
-                return new AgencyFetchResult<IReadOnlyDictionary<string, int?>>.Failed("KFS", $"HTTP {code}", code);
+                var failed = new AgencyFetchResult<IReadOnlyDictionary<string, int?>>.Failed("KFS", $"HTTP {code}", code);
+                using (_cacheLock.EnterScope())
+                {
+                    _lastFailedAt = now;
+                    _lastFailure = failed;
+                }
+
+                return failed;
             }
 
             var json = await response.Content.ReadAsStringAsync(ct);

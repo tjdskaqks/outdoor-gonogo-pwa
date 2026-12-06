@@ -11,10 +11,14 @@ namespace OutdoorGoNoGo.App.Data.PublicApi;
 public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey, TimeProvider? timeProvider = null)
 {
     private static readonly TimeSpan CacheWindow = TimeSpan.FromMinutes(50);
+    private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(10);
+    private readonly string _encodedKey = PublicApiKeyNormalizer.NormalizeForQuery(serviceKey);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Lock _cacheLock = new();
     private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
     private IReadOnlyDictionary<string, double?>? _cachedBySpot;
+    private DateTimeOffset _lastFailedAt = DateTimeOffset.MinValue;
+    private AgencyFetchResult<IReadOnlyDictionary<string, double?>>.Failed? _lastFailure;
 
     public static double? ParsePm25(string? raw)
     {
@@ -45,6 +49,11 @@ public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey, Ti
             {
                 return new AgencyFetchResult<IReadOnlyDictionary<string, double?>>.Ok(_cachedBySpot);
             }
+
+            if (_lastFailure is not null && now - _lastFailedAt < FailureCooldown)
+            {
+                return _lastFailure;
+            }
         }
 
         Dictionary<string, double?> byStation = new(StringComparer.OrdinalIgnoreCase);
@@ -56,14 +65,21 @@ public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey, Ti
                 ct.ThrowIfCancellationRequested();
                 var sido = sidoGroup.Key;
                 var url = $"https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty" +
-                          $"?serviceKey={Uri.EscapeDataString(serviceKey)}&returnType=json&numOfRows=100&pageNo=1" +
+                          $"?serviceKey={_encodedKey}&returnType=json&numOfRows=100&pageNo=1" +
                           $"&sidoName={Uri.EscapeDataString(sido)}&ver=1.3";
 
                 using var response = await httpClient.GetAsync(url, ct);
                 if (!response.IsSuccessStatusCode)
                 {
                     var code = (int)response.StatusCode;
-                    return new AgencyFetchResult<IReadOnlyDictionary<string, double?>>.Failed("AirKorea", $"HTTP {code}", code);
+                    var failed = new AgencyFetchResult<IReadOnlyDictionary<string, double?>>.Failed("AirKorea", $"HTTP {code}", code);
+                    using (_cacheLock.EnterScope())
+                    {
+                        _lastFailedAt = now;
+                        _lastFailure = failed;
+                    }
+
+                    return failed;
                 }
 
                 var json = await response.Content.ReadAsStringAsync(ct);

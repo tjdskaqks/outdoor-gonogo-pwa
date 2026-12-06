@@ -9,11 +9,15 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey,
 {
     private static readonly TimeSpan KstOffset = TimeSpan.FromHours(9);
     private static readonly TimeSpan CacheWindow = TimeSpan.FromMinutes(50);
+    private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(10);
     private static readonly Encoding EucKr;
 
+    private readonly string _encodedKey = PublicApiKeyNormalizer.NormalizeForQuery(serviceKey);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Lock _cacheLock = new();
     private readonly Dictionary<(int Nx, int Ny), CachedGridForecast> _gridCache = [];
+    private DateTimeOffset _lastFailedAt = DateTimeOffset.MinValue;
+    private AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Failed? _lastFailure;
 
     static KmaForecastFetcher()
     {
@@ -82,6 +86,14 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey,
         CancellationToken ct = default)
     {
         var nowUtc = _timeProvider.GetUtcNow();
+        using (_cacheLock.EnterScope())
+        {
+            if (_lastFailure is not null && nowUtc - _lastFailedAt < FailureCooldown)
+            {
+                return _lastFailure;
+            }
+        }
+
         var targetKst = targetHourUtc.ToOffset(KstOffset);
         var targetDate = targetKst.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
         var targetTime = targetKst.ToString("HH00", CultureInfo.InvariantCulture);
@@ -108,14 +120,21 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey,
                 {
                     // 1회 호출로 향후 48~72시간 예보 전체(numOfRows=700)를 받아 격자당 호출을 1회로 압축
                     var url = $"https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst" +
-                              $"?serviceKey={Uri.EscapeDataString(serviceKey)}&numOfRows=700&pageNo=1&dataType=JSON" +
+                              $"?serviceKey={_encodedKey}&numOfRows=700&pageNo=1&dataType=JSON" +
                               $"&base_date={baseDate}&base_time={baseTime}&nx={gridKey.Nx}&ny={gridKey.Ny}";
 
                     using var response = await httpClient.GetAsync(url, ct);
                     if (!response.IsSuccessStatusCode)
                     {
                         var code = (int)response.StatusCode;
-                        return new AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Failed("KMA", $"HTTP {code}", code);
+                        var failed = new AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Failed("KMA", $"HTTP {code}", code);
+                        using (_cacheLock.EnterScope())
+                        {
+                            _lastFailedAt = nowUtc;
+                            _lastFailure = failed;
+                        }
+
+                        return failed;
                     }
 
                     var payload = await ReadStringWithEucKrFallbackAsync(response, ct);

@@ -14,6 +14,7 @@ public sealed class KhoaOceanFetcher(HttpClient httpClient, string serviceKey, T
     private static readonly TimeSpan CacheWindow = TimeSpan.FromMinutes(50);
     private static readonly IReadOnlyDictionary<string, double?> EmptyResult = FrozenDictionary<string, double?>.Empty;
 
+    private readonly string _encodedKey = PublicApiKeyNormalizer.NormalizeForQuery(serviceKey);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Lock _cacheLock = new();
     private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
@@ -50,7 +51,7 @@ public sealed class KhoaOceanFetcher(HttpClient httpClient, string serviceKey, T
             {
                 ct.ThrowIfCancellationRequested();
                 var url = $"https://www.khoa.go.kr/api/oceangrid/buObsRecent/search.do" +
-                          $"?ServiceKey={Uri.EscapeDataString(serviceKey)}&ObsCode={Uri.EscapeDataString(station)}&ResultType=json";
+                          $"?ServiceKey={_encodedKey}&ObsCode={Uri.EscapeDataString(station)}&ResultType=json";
 
                 using var response = await httpClient.GetAsync(url, ct);
                 if (!response.IsSuccessStatusCode)

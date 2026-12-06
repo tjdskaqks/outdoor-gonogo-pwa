@@ -286,6 +286,35 @@ public sealed class PublicApiFetchersTests : IDisposable
         Assert.False(busan.IsEstimated);
     }
 
+    [Theory]
+    [InlineData("abc+123/==", "abc%2B123%2F%3D%3D")]
+    [InlineData("abc%2B123%2F%3D%3D", "abc%2B123%2F%3D%3D")]
+    public void PublicApiKeyNormalizer_AvoidsDoubleEncodingForEncodedKeys(string input, string expected)
+    {
+        Assert.Equal(expected, PublicApiKeyNormalizer.NormalizeForQuery(input));
+    }
+
+    [Fact]
+    public async Task KmaFetcher_AppliesFailureCooldown_AvoidingRepeated403SpamAcrossHours()
+    {
+        var calls = 0;
+        var handler = new StubHttpMessageHandler(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        });
+
+        var fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 5, 10, 0, 15, 0, TimeSpan.Zero));
+        using var http = new HttpClient(handler);
+        var fetcher = new KmaForecastFetcher(http, "k", fakeTime);
+        var spot = SpotCatalog.ById["seoul-bukhansan"];
+
+        await fetcher.FetchAsync([spot], new DateTimeOffset(2026, 5, 10, 0, 0, 0, TimeSpan.Zero));
+        await fetcher.FetchAsync([spot], new DateTimeOffset(2026, 5, 10, 1, 0, 0, TimeSpan.Zero));
+
+        Assert.Equal(1, calls);
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
