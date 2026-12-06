@@ -66,16 +66,20 @@ app.MapGet("/health", (TimeProvider clock) =>
 
 app.MapGet("/api/map/points", async (
     string? activity,
+    string? sido,
+    string? q,
+    string? verdict,
     SqliteSnapshotStore snapshotStore,
     TimeProvider clock,
     CancellationToken ct) =>
 {
     var act = Labels.TryParseActivity(activity, out var parsed) ? parsed : Activity.Hiking;
+    var normalizedVerdict = verdict?.Trim().ToLowerInvariant();
     var nowUtc = clock.GetUtcNow();
     var nowKst = nowUtc.ToOffset(TimeSpan.FromHours(9));
     var hourUtc = new DateTimeOffset(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, nowUtc.UtcDateTime.Day, nowUtc.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
 
-    var filteredPois = PoiCatalog.Search(null, act, null);
+    var filteredPois = PoiCatalog.Search(q, act, sido);
     Dictionary<string, ConditionSnapshot?> cache = new(StringComparer.OrdinalIgnoreCase);
     List<MapPointDto> points = new(filteredPois.Count);
 
@@ -94,6 +98,11 @@ app.MapGet("/api/map/points", async (
             var poiSpot = mapped with { Id = poi.Id, Name = poi.Name, Lat = poi.Lat, Lon = poi.Lon, Terrain = poi.Terrain };
             var report = VerdictEngine.Evaluate(act, poiSpot, snap with { Sunset = sunset }, nowKst, nowUtc);
             verdictSlug = Labels.ToVerdictSlug(report.Verdict);
+        }
+
+        if (normalizedVerdict is "go" or "caution" or "nogo" && !string.Equals(verdictSlug, normalizedVerdict, StringComparison.Ordinal))
+        {
+            continue;
         }
 
         points.Add(new MapPointDto(

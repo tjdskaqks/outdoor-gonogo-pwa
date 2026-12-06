@@ -350,6 +350,33 @@ h1[tabindex="-1"]:focus {
   fill: currentColor;
 }
 
+.fav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 36px;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.fav-chip:hover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.fav-chip-sido {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 /* Leaflet map popup theme overrides */
 .leaflet-container {
   font-family: inherit;

@@ -43,7 +43,12 @@
     }
 
     const activity = mapEl.getAttribute('data-activity') || 'hiking';
-    if (mapEl.dataset.initialized === activity && leafletMap) {
+    const sido = mapEl.getAttribute('data-sido') || '';
+    const q = mapEl.getAttribute('data-q') || '';
+    const verdict = mapEl.getAttribute('data-verdict') || '';
+    const mapKey = `${activity}|${sido}|${q}|${verdict}`;
+
+    if (mapEl.dataset.initialized === mapKey && leafletMap) {
       return;
     }
 
@@ -54,13 +59,18 @@
     }
 
     mapEl.innerHTML = '';
-    mapEl.dataset.initialized = activity;
+    mapEl.dataset.initialized = mapKey;
 
     leafletMap = window.L.map(mapEl, { zoomControl: true, scrollWheelZoom: false }).setView([36.35, 127.85], 7);
     updateMapTiles();
 
     try {
-      const resp = await fetch(`/api/map/points?activity=${encodeURIComponent(activity)}`);
+      const qs = new URLSearchParams({ activity });
+      if (sido) qs.set('sido', sido);
+      if (q) qs.set('q', q);
+      if (verdict) qs.set('verdict', verdict);
+
+      const resp = await fetch(`/api/map/points?${qs.toString()}`);
       if (!resp.ok) return;
       const points = await resp.json();
 
@@ -77,7 +87,9 @@
         missing: '대기'
       };
 
+      const latLngs = [];
       for (const pt of points) {
+        latLngs.push([pt.lat, pt.lon]);
         const fill = colorByVerdict[pt.verdict] || '#64748B';
         const marker = window.L.circleMarker([pt.lat, pt.lon], {
           radius: 7,
@@ -85,7 +97,7 @@
           color: '#FFFFFF',
           weight: 2,
           opacity: 1,
-          fillOpacity: 0.92
+          fillOpacity: 0.94
         }).addTo(leafletMap);
 
         const windText = pt.windMs != null ? `바람 ${pt.windMs.toFixed(1)}m/s` : '바람 -';
@@ -100,6 +112,11 @@
           <a class="map-popup-link" href="/v/${encodeURIComponent(pt.id)}/${encodeURIComponent(activity)}/now">상세 48시간 타임라인 보기 →</a>
         `;
         marker.bindPopup(popupHtml);
+      }
+
+      if ((sido || q) && latLngs.length > 0) {
+        const bounds = window.L.latLngBounds(latLngs);
+        leafletMap.fitBounds(bounds, { padding: [36, 36], maxZoom: 11 });
       }
     } catch {
       // Keep base map usable even if fetch fails
@@ -154,9 +171,9 @@
     const activity = listEl.getAttribute('data-activity') || 'hiking';
     section.hidden = false;
     listEl.innerHTML = favs.map((f) => `
-      <a class="btn-outline" style="justify-content:space-between" href="/v/${encodeURIComponent(f.id)}/${encodeURIComponent(activity)}/now">
+      <a class="fav-chip" href="/v/${encodeURIComponent(f.id)}/${encodeURIComponent(activity)}/now">
         <span>${escapeHtml(f.name)}</span>
-        <span style="font-size:0.8125rem;color:var(--text-muted)">${escapeHtml(f.sido || '')}</span>
+        <span class="fav-chip-sido">${escapeHtml(f.sido || '')}</span>
       </a>
     `).join('');
   }
@@ -381,10 +398,25 @@
     initMapIfPresent();
   }
 
+  function selectTimelineCell(cell) {
+    setStatus('[data-timeline-readout]', cell.getAttribute('data-detail') || '');
+    const strip = cell.closest('.heat-strip');
+    if (strip) {
+      strip.querySelectorAll('[data-timeline-cell].is-selected').forEach((el) => el.classList.remove('is-selected'));
+    }
+    cell.classList.add('is-selected');
+    const chartX = cell.getAttribute('data-chart-x');
+    const cursor = document.querySelector('[data-chart-cursor]');
+    if (chartX && cursor) {
+      cursor.setAttribute('x1', chartX);
+      cursor.setAttribute('x2', chartX);
+    }
+  }
+
   document.addEventListener('pointerover', (event) => {
     const cell = event.target.closest('[data-timeline-cell]');
     if (cell) {
-      setStatus('[data-timeline-readout]', cell.getAttribute('data-detail') || '');
+      selectTimelineCell(cell);
     }
   });
 
@@ -397,7 +429,7 @@
 
     const cell = event.target.closest('[data-timeline-cell]');
     if (cell) {
-      setStatus('[data-timeline-readout]', cell.getAttribute('data-detail') || '');
+      selectTimelineCell(cell);
       return;
     }
 

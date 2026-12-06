@@ -14,221 +14,255 @@
 </HeadContent>
 
 <div class="container">
-    <section class="hero-panel">
-        <div class="hero-top">
-            <div>
-                <h1 class="page-title">@Labels.ToActivityLabelKo(_activity) 출발 가능 여부</h1>
-                <p class="page-subtitle">전국 @PoiCatalog.All.Count 개 중 @Labels.ToActivityLabelKo(_activity) @_totalEvaluatedCount 개 포인트 실시간 기상·파고·미세먼지·산불 통합 판정 (@_nowKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) KST)</p>
+    <section class="command-bar" aria-label="활동 및 포인트 탐색 제어">
+        <div class="command-top">
+            <div class="title-block">
+                <div class="title-line">
+                    <h1 class="page-title">@Labels.ToActivityLabelKo(_activity) 출발 판정</h1>
+                    <span class="live-chip num">@_nowKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) KST</span>
+                </div>
+                <p class="page-subtitle">전국 @PoiCatalog.All.Count 개 중 @Labels.ToActivityLabelKo(_activity) @_totalEvaluatedCount 개 포인트 실시간 기상·파고·미세먼지·산불 통합 판정</p>
             </div>
 
-            <div class="summary-counters num" aria-label="전국 판정 요약">
-                <a class="counter-pill counter-go @(OnlyGo ? "is-active" : "")" href="@BuildFilterHref(_activitySlug, Sido, Query, !OnlyGo)">
-                    <span class="counter-dot dot-go"></span>
-                    <span>GO @_goCount</span>
-                </a>
-                <span class="counter-pill counter-caution">
-                    <span class="counter-dot dot-caution"></span>
-                    <span>주의 @_cautionCount</span>
-                </span>
-                <span class="counter-pill counter-nogo">
-                    <span class="counter-dot dot-nogo"></span>
-                    <span>불가 @_noGoCount</span>
-                </span>
-            </div>
-        </div>
+            <div class="command-actions">
+                <div class="segmented" role="navigation" aria-label="활동 선택">
+                    @foreach (var item in Labels.AllActivities)
+                    {
+                        var slug = Labels.ToActivitySlug(item);
+                        <a href="@BuildFilterHref(slug, Sido, Query, _activeVerdict)" aria-current="@(item == _activity ? "page" : null)">
+                            @RenderActivityIcon(item)
+                            <span>@Labels.ToActivityLabelKo(item)</span>
+                        </a>
+                    }
+                </div>
 
-        <div class="controls-row">
-            <div class="segmented" role="navigation" aria-label="활동 선택">
-                @foreach (var item in Labels.AllActivities)
-                {
-                    var slug = Labels.ToActivitySlug(item);
-                    <a href="@BuildFilterHref(slug, Sido, Query, OnlyGo)" aria-current="@(item == _activity ? "page" : null)">
-                        @RenderActivityIcon(item)
-                        <span>@Labels.ToActivityLabelKo(item)</span>
-                    </a>
-                }
-            </div>
-
-            <div class="primary-actions">
-                <button type="button" class="btn-primary" data-geo-locate data-activity="@_activitySlug">
+                <button type="button" class="btn-primary locate-btn" data-geo-locate data-activity="@_activitySlug">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="12" cy="12" r="3" />
                         <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
                     </svg>
-                    <span>내 주변 포인트</span>
+                    <span>내 주변</span>
                 </button>
-                <a class="btn-outline" href="@($"/compare?activity={_activitySlug}")">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M16 3h5v5M8 21H3v-5M21 3l-7 7M3 21l7-7" />
+            </div>
+        </div>
+
+        <div class="command-bottom">
+            <form method="get" action="/" class="search-bar">
+                <input type="hidden" name="activity" value="@_activitySlug" />
+                @if (!string.IsNullOrEmpty(_activeVerdict))
+                {
+                    <input type="hidden" name="verdict" value="@_activeVerdict" />
+                }
+                <label for="poi-search" class="sr-only">포인트 검색</label>
+                <div class="search-input-wrap">
+                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="m20 20-3.5-3.5" />
                     </svg>
-                    <span>2곳 비교</span>
+                    <input id="poi-search"
+                           type="search"
+                           name="q"
+                           value="@Query"
+                           class="search-input"
+                           placeholder="방파제, 산, 캠핑장, 러닝코스 검색" />
+                </div>
+                <label for="sido-select" class="sr-only">지역 필터</label>
+                <select id="sido-select" name="sido" class="sido-select" onchange="this.form.submit()">
+                    <option value="" selected="@string.IsNullOrWhiteSpace(Sido)">전국 17개 시도</option>
+                    @foreach (var region in SidoList)
+                    {
+                        <option value="@region" selected="@string.Equals(Sido, region, StringComparison.Ordinal)">@region</option>
+                    }
+                </select>
+                <button type="submit" class="btn-outline search-submit">검색</button>
+            </form>
+
+            <div class="verdict-filter-bar num" role="navigation" aria-label="판정 상태 필터">
+                <a class="vf-pill @(string.IsNullOrEmpty(_activeVerdict) ? "is-active" : "")"
+                   href="@BuildFilterHref(_activitySlug, Sido, Query, null)">
+                    <span>전체 @_totalEvaluatedCount</span>
+                </a>
+                <a class="vf-pill vf-go @(_activeVerdict == "go" ? "is-active" : "")"
+                   href="@BuildFilterHref(_activitySlug, Sido, Query, _activeVerdict == "go" ? null : "go")">
+                    <span class="counter-dot dot-go"></span>
+                    <span>GO @_goCount</span>
+                </a>
+                <a class="vf-pill vf-caution @(_activeVerdict == "caution" ? "is-active" : "")"
+                   href="@BuildFilterHref(_activitySlug, Sido, Query, _activeVerdict == "caution" ? null : "caution")">
+                    <span class="counter-dot dot-caution"></span>
+                    <span>주의 @_cautionCount</span>
+                </a>
+                <a class="vf-pill vf-nogo @(_activeVerdict == "nogo" ? "is-active" : "")"
+                   href="@BuildFilterHref(_activitySlug, Sido, Query, _activeVerdict == "nogo" ? null : "nogo")">
+                    <span class="counter-dot dot-nogo"></span>
+                    <span>불가 @_noGoCount</span>
                 </a>
             </div>
         </div>
 
-        <form method="get" action="/" class="search-bar">
-            <input type="hidden" name="activity" value="@_activitySlug" />
-            @if (OnlyGo)
-            {
-                <input type="hidden" name="onlyGo" value="true" />
-            }
-            <label for="poi-search" class="sr-only">포인트 검색</label>
-            <input id="poi-search"
-                   type="search"
-                   name="q"
-                   value="@Query"
-                   class="search-input"
-                   placeholder="방파제, 산, 캠핑장, 러닝코스 이름으로 검색" />
-            <label for="sido-select" class="sr-only">지역 필터</label>
-            <select id="sido-select" name="sido" class="sido-select" onchange="this.form.submit()">
-                <option value="" selected="@string.IsNullOrWhiteSpace(Sido)">전국 17개 시도</option>
-                @foreach (var region in SidoList)
-                {
-                    <option value="@region" selected="@string.Equals(Sido, region, StringComparison.Ordinal)">@region</option>
-                }
-            </select>
-            <button type="submit" class="btn-outline">검색</button>
-        </form>
-
         <p class="geo-status" data-geo-status aria-live="polite"></p>
     </section>
 
-    <section class="map-section" aria-label="전국 실시간 판정 지도">
-        <div class="section-head">
-            <h2 class="section-heading">전국 실시간 @Labels.ToActivityLabelKo(_activity) 지도</h2>
-            <div class="map-legend">
-                <span class="legend-item"><span class="counter-dot dot-go"></span>GO</span>
-                <span class="legend-item"><span class="counter-dot dot-caution"></span>주의</span>
-                <span class="legend-item"><span class="counter-dot dot-nogo"></span>불가</span>
-            </div>
-        </div>
-        <div id="outdoor-map"
-             class="map-canvas"
-             data-outdoor-map
-             data-activity="@_activitySlug"
-             aria-label="전국 200개 아웃도어 포인트 지도">
-            <div class="map-loading">지도를 불러오는 중입니다...</div>
-        </div>
-    </section>
-
-    <section class="favorites-section" data-favorites-section hidden aria-label="내 단골 포인트">
-        <div class="section-head">
-            <h2 class="section-heading">내 단골 포인트</h2>
-            <span class="section-meta">별표를 누른 포인트가 여기에 고정됩니다</span>
-        </div>
+    <section class="favorites-strip" data-favorites-section hidden aria-label="내 단골 포인트">
+        <span class="favorites-label">내 단골</span>
         <div class="favorites-grid" data-favorites-list data-activity="@_activitySlug"></div>
     </section>
 
-    @if (_bestGoRows.Count > 0 && string.IsNullOrWhiteSpace(Query))
-    {
-        <section class="picks-section" aria-label="지금 출발하기 좋은 추천 포인트">
-            <div class="section-head">
-                <h2 class="section-heading">지금 바로 출발하기 좋은 GO 포인트</h2>
-                <a class="text-link" href="@BuildFilterHref(_activitySlug, Sido, Query, true)">GO 전체 보기 (@_goCount)</a>
-            </div>
-            <div class="picks-grid">
-                @foreach (var pick in _bestGoRows)
+    <div class="workspace-grid">
+        <section class="map-stage" aria-label="전국 실시간 판정 지도">
+            <div class="map-card">
+                <div class="map-header">
+                    <div class="map-title-group">
+                        <h2 class="section-heading">전국 실시간 @Labels.ToActivityLabelKo(_activity) 지도</h2>
+                        @if (!string.IsNullOrWhiteSpace(Sido) || !string.IsNullOrWhiteSpace(Query) || !string.IsNullOrEmpty(_activeVerdict))
+                        {
+                            <a class="reset-chip" href="@($"/?activity={_activitySlug}")">필터 초기화</a>
+                        }
+                    </div>
+                    <div class="map-legend">
+                        <span class="legend-item"><span class="counter-dot dot-go"></span>GO</span>
+                        <span class="legend-item"><span class="counter-dot dot-caution"></span>주의</span>
+                        <span class="legend-item"><span class="counter-dot dot-nogo"></span>불가</span>
+                    </div>
+                </div>
+
+                @if (_totalEvaluatedCount > 0)
                 {
-                    <a class="pick-card" href="@($"/v/{pick.Poi.Id}/{_activitySlug}/now")">
-                        <div class="pick-top">
-                            <span class="pick-name">@pick.Poi.Name</span>
-                            <span class="status-cell status-go">GO</span>
-                        </div>
-                        <span class="pick-region">@pick.Poi.SidoName · @Labels.ToTerrainLabelKo(pick.Poi.Terrain)</span>
-                        <div class="pick-metrics num">
-                            <span>바람 @(pick.Snapshot?.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</span>
-                            <span>기온 @(pick.Snapshot?.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-")℃</span>
-                            @if (_activity == Activity.Fishing && pick.Poi.Terrain == Terrain.Coastal)
-                            {
-                                <span>파고 @(pick.Snapshot?.WaveM?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m</span>
-                            }
-                            else
-                            {
-                                <span>PM2.5 @(pick.Snapshot?.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")</span>
-                            }
-                        </div>
-                    </a>
+                    var goPct = _goCount * 100.0 / _totalEvaluatedCount;
+                    var cautionPct = _cautionCount * 100.0 / _totalEvaluatedCount;
+                    var noGoPct = Math.Max(0.0, 100.0 - goPct - cautionPct);
+                    <div class="ratio-bar" aria-label="@($"GO {_goCount}곳, 주의 {_cautionCount}곳, 불가 {_noGoCount}곳")">
+                        <span class="ratio-seg seg-go" style="@($"width:{goPct.ToString("0.#", CultureInfo.InvariantCulture)}%")"></span>
+                        <span class="ratio-seg seg-caution" style="@($"width:{cautionPct.ToString("0.#", CultureInfo.InvariantCulture)}%")"></span>
+                        <span class="ratio-seg seg-nogo" style="@($"width:{noGoPct.ToString("0.#", CultureInfo.InvariantCulture)}%")"></span>
+                    </div>
                 }
+
+                <div id="outdoor-map"
+                     class="map-canvas"
+                     data-outdoor-map
+                     data-activity="@_activitySlug"
+                     data-sido="@(Sido ?? string.Empty)"
+                     data-q="@(Query ?? string.Empty)"
+                     data-verdict="@(_activeVerdict ?? string.Empty)"
+                     aria-label="전국 아웃도어 포인트 지도">
+                    <div class="map-loading">지도를 불러오는 중입니다...</div>
+                </div>
             </div>
         </section>
-    }
 
-    <section class="spot-section" aria-label="포인트별 현재 판정 목록">
-        <div class="section-head">
-            <h2 class="section-heading">@(OnlyGo ? "현재 GO 판정 포인트" : "전체 포인트 판정 목록")</h2>
-            <span class="section-meta num">@_rows.Count 개 표시</span>
-        </div>
-
-        @if (_rows.Count == 0)
-        {
-            <div class="empty-box">
-                <p>@(OnlyGo ? "현재 시각 기준으로 GO 판정인 포인트가 없습니다. 내일 오전 시간대를 확인하거나 필터를 해제해 보세요." : "검색 조건과 일치하는 포인트가 없습니다.")</p>
-                <a class="btn-outline" href="@($"/?activity={_activitySlug}")">전체 목록으로 돌아가기</a>
-            </div>
-        }
-        else
-        {
-            <div class="spot-list">
-                @foreach (var row in _rows)
-                {
-                    <div class="spot-row">
-                        <button type="button"
-                                class="fav-btn"
-                                data-fav-toggle
-                                data-poi-id="@row.Poi.Id"
-                                data-poi-name="@row.Poi.Name"
-                                data-poi-sido="@row.Poi.SidoName"
-                                aria-pressed="false"
-                                aria-label="@($"{row.Poi.Name} 즐겨찾기")">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                            </svg>
-                        </button>
-
-                        <a class="spot-link" href="@($"/v/{row.Poi.Id}/{_activitySlug}/now")">
-                            <div class="spot-main">
-                                <span class="spot-name">@row.Poi.Name</span>
-                                <span class="spot-meta">@row.Poi.SidoName · @Labels.ToTerrainLabelKo(row.Poi.Terrain) · @Labels.ToActivityLabelKo(row.Poi.PrimaryActivity) 추천</span>
-                            </div>
-
-                            <div class="spot-metrics num">
-                                @if (row.Snapshot is not null)
-                                {
-                                    <span>바람 @(row.Snapshot.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</span>
-                                    <span>기온 @(row.Snapshot.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-")℃</span>
-                                    @if (_activity == Activity.Fishing && row.Poi.Terrain == Terrain.Coastal)
+        <div class="feed-stage">
+            @if (_bestGoRows.Count > 0 && string.IsNullOrWhiteSpace(Query) && _activeVerdict is null or "go")
+            {
+                <section class="picks-section" aria-label="지금 출발하기 좋은 추천 포인트">
+                    <div class="section-head">
+                        <h2 class="section-heading">지금 바로 출발 추천</h2>
+                        <a class="text-link num" href="@BuildFilterHref(_activitySlug, Sido, Query, "go")">GO @_goCount 곳 →</a>
+                    </div>
+                    <div class="picks-grid">
+                        @foreach (var pick in _bestGoRows)
+                        {
+                            <a class="pick-card" href="@($"/v/{pick.Poi.Id}/{_activitySlug}/now")">
+                                <div class="pick-top">
+                                    <span class="pick-name">@pick.Poi.Name</span>
+                                    <span class="status-cell status-go">GO</span>
+                                </div>
+                                <span class="pick-region">@pick.Poi.SidoName · @Labels.ToTerrainLabelKo(pick.Poi.Terrain)</span>
+                                <div class="pick-metrics num">
+                                    <span>바람 @(pick.Snapshot?.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</span>
+                                    <span>기온 @(pick.Snapshot?.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-")℃</span>
+                                    @if (_activity == Activity.Fishing && pick.Poi.Terrain == Terrain.Coastal)
                                     {
-                                        <span>파고 @(row.Snapshot.WaveM?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m</span>
+                                        <span>파고 @(pick.Snapshot?.WaveM?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m</span>
                                     }
                                     else
                                     {
-                                        <span>PM2.5 @(row.Snapshot.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")</span>
+                                        <span>PM2.5 @(pick.Snapshot?.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")</span>
                                     }
-                                }
-                                else
-                                {
-                                    <span>데이터 수집 중</span>
-                                }
-                            </div>
+                                </div>
+                            </a>
+                        }
+                    </div>
+                </section>
+            }
 
-                            <div class="spot-verdict">
-                                @if (row.Report is not null)
-                                {
-                                    <span class="status-cell @GetStatusClass(row.Report.Verdict)">
-                                        @Labels.ToVerdictDisplay(row.Report.Verdict)
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span class="status-cell status-missing">대기</span>
-                                }
-                            </div>
-                        </a>
+            <section class="spot-section" aria-label="포인트별 현재 판정 목록">
+                <div class="section-head">
+                    <h2 class="section-heading">@GetListHeading()</h2>
+                    <span class="section-meta num">@_rows.Count 개 표시</span>
+                </div>
+
+                @if (_rows.Count == 0)
+                {
+                    <div class="empty-box">
+                        <p>현재 조건에 해당하는 포인트가 없습니다. 필터를 해제하거나 다른 시간대를 확인해 보세요.</p>
+                        <a class="btn-outline" href="@($"/?activity={_activitySlug}")">전체 목록으로 돌아가기</a>
                     </div>
                 }
-            </div>
-        }
-    </section>
+                else
+                {
+                    <div class="spot-list">
+                        @foreach (var row in _rows)
+                        {
+                            <div class="spot-row">
+                                <button type="button"
+                                        class="fav-btn"
+                                        data-fav-toggle
+                                        data-poi-id="@row.Poi.Id"
+                                        data-poi-name="@row.Poi.Name"
+                                        data-poi-sido="@row.Poi.SidoName"
+                                        aria-pressed="false"
+                                        aria-label="@($"{row.Poi.Name} 즐겨찾기")">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                                    </svg>
+                                </button>
+
+                                <a class="spot-link" href="@($"/v/{row.Poi.Id}/{_activitySlug}/now")">
+                                    <div class="spot-main">
+                                        <span class="spot-name">@row.Poi.Name</span>
+                                        <span class="spot-meta">@row.Poi.SidoName · @Labels.ToTerrainLabelKo(row.Poi.Terrain)</span>
+                                        <div class="spot-metrics num">
+                                            @if (row.Snapshot is not null)
+                                            {
+                                                <span>바람 @(row.Snapshot.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</span>
+                                                <span>기온 @(row.Snapshot.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-")℃</span>
+                                                @if (_activity == Activity.Fishing && row.Poi.Terrain == Terrain.Coastal)
+                                                {
+                                                    <span>파고 @(row.Snapshot.WaveM?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m</span>
+                                                }
+                                                else
+                                                {
+                                                    <span>PM2.5 @(row.Snapshot.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")</span>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                <span>데이터 수집 중</span>
+                                            }
+                                        </div>
+                                    </div>
+
+                                    <div class="spot-verdict">
+                                        @if (row.Report is not null)
+                                        {
+                                            <span class="status-cell @GetStatusClass(row.Report.Verdict)">
+                                                @Labels.ToVerdictDisplay(row.Report.Verdict)
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <span class="status-cell status-missing">대기</span>
+                                        }
+                                    </div>
+                                </a>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+        </div>
+    </div>
 
     <div class="kakao-backdrop" data-kakao-modal hidden role="dialog" aria-modal="true" aria-labelledby="kakao-modal-title">
         <div class="kakao-modal">
@@ -272,8 +306,12 @@
     [SupplyParameterFromQuery(Name = "onlyGo")]
     public bool OnlyGo { get; set; }
 
+    [SupplyParameterFromQuery(Name = "verdict")]
+    public string? VerdictFilter { get; set; }
+
     private Activity _activity = Activity.Hiking;
     private string _activitySlug = "hiking";
+    private string? _activeVerdict;
     private DateTimeOffset _nowKst;
     private int _totalEvaluatedCount;
     private int _goCount;
@@ -290,6 +328,10 @@
         }
 
         _activitySlug = Labels.ToActivitySlug(_activity);
+        var normalizedFilter = VerdictFilter?.Trim().ToLowerInvariant();
+        _activeVerdict = normalizedFilter is "go" or "caution" or "nogo"
+            ? normalizedFilter
+            : (OnlyGo ? "go" : null);
 
         if (Lat is { } lat && Lon is { } lon)
         {
@@ -346,10 +388,22 @@
             .Take(4)
             .ToList();
 
-        _rows = OnlyGo
-            ? allEvaluated.Where(static r => r.Report?.Verdict == Verdict.Go).ToList()
-            : allEvaluated;
+        _rows = _activeVerdict switch
+        {
+            "go" => allEvaluated.Where(static r => r.Report?.Verdict == Verdict.Go).ToList(),
+            "caution" => allEvaluated.Where(static r => r.Report?.Verdict == Verdict.Caution).ToList(),
+            "nogo" => allEvaluated.Where(static r => r.Report?.Verdict == Verdict.NoGo).ToList(),
+            _ => allEvaluated
+        };
     }
+
+    private string GetListHeading() => _activeVerdict switch
+    {
+        "go" => "GO 출발 가능 포인트",
+        "caution" => "주의 판정 포인트",
+        "nogo" => "출발 불가 포인트",
+        _ => "전체 포인트 목록"
+    };
 
     private static RenderFragment RenderActivityIcon(Activity activity) => builder =>
     {
@@ -372,6 +426,7 @@
             case Activity.Hiking:
                 builder.AddMarkupContent(8, "<path d=\"m8 3 4 8 5-5 5 15H2L8 3z\" />");
                 break;
+            case Activity.Running:
             default:
                 builder.AddMarkupContent(8, "<path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\" />");
                 break;
@@ -379,7 +434,7 @@
         builder.CloseElement();
     };
 
-    private static string BuildFilterHref(string activitySlug, string? sido, string? query, bool onlyGo)
+    private static string BuildFilterHref(string activitySlug, string? sido, string? query, string? verdict)
     {
         List<string> parts = [$"activity={activitySlug}"];
         if (!string.IsNullOrWhiteSpace(sido))
@@ -392,9 +447,9 @@
             parts.Add($"q={Uri.EscapeDataString(query)}");
         }
 
-        if (onlyGo)
+        if (!string.IsNullOrWhiteSpace(verdict))
         {
-            parts.Add("onlyGo=true");
+            parts.Add($"verdict={Uri.EscapeDataString(verdict)}");
         }
 
         return "/?" + string.Join("&", parts);

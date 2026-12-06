@@ -7,8 +7,26 @@
 
 <div class="container">
     <section class="compare-header">
-        <h1 class="page-title">어디로 갈지 2곳 나란히 비교</h1>
-        <p class="page-subtitle">두 포인트의 판정, 최적 출발 골든타임, 풍속·파고·기온·미세먼지를 한 화면에서 비교합니다.</p>
+        <div class="compare-head-top">
+            <div>
+                <h1 class="page-title">어디로 갈지 2곳 나란히 비교</h1>
+                <p class="page-subtitle">두 포인트의 출발 판정, 48시간 골든타임, 풍속·파고·기온·미세먼지 우세를 한눈에 비교합니다.</p>
+            </div>
+            @if (_left is not null && _right is not null)
+            {
+                <a class="btn-outline swap-btn"
+                   href="@($"/compare?a={_right.Poi.Id}&b={_left.Poi.Id}&activity={_activitySlug}&slot={_slot}")"
+                   aria-label="포인트 A와 B 맞바꾸기">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M16 3l4 4-4 4" />
+                        <path d="M20 7H4" />
+                        <path d="M8 21l-4-4 4-4" />
+                        <path d="M4 17h16" />
+                    </svg>
+                    <span>A ↔ B 바꾸기</span>
+                </a>
+            }
+        </div>
 
         <form method="get" action="/compare" class="compare-form">
             <label class="field">
@@ -58,9 +76,42 @@
 
     @if (_left is not null && _right is not null)
     {
-        <section class="compare-grid" aria-label="비교 결과">
-            @RenderCompareCard(_left, _winnerSide == "A")
-            @RenderCompareCard(_right, _winnerSide == "B")
+        @if (!string.IsNullOrWhiteSpace(_winnerSummaryKo))
+        {
+            <section class="winner-summary" aria-label="비교 요약 결론">
+                <span class="status-cell status-go">추천</span>
+                <p class="winner-text">@_winnerSummaryKo</p>
+            </section>
+        }
+
+        <section class="compare-grid" aria-label="두 포인트 판정 카드">
+            @RenderCompareCard(_left, "A", _winnerSide == "A")
+            @RenderCompareCard(_right, "B", _winnerSide == "B")
+        </section>
+
+        <section class="h2h-section" aria-label="항목별 우세 비교표">
+            <h2 class="section-heading">항목별 헤드투헤드 비교</h2>
+            <div class="h2h-table-wrap">
+                <table class="h2h-table num">
+                    <thead>
+                        <tr>
+                            <th scope="col" class="col-a">A · @_left.Poi.Name</th>
+                            <th scope="col" class="col-metric">비교 지표</th>
+                            <th scope="col" class="col-b">B · @_right.Poi.Name</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in _deltaRows)
+                        {
+                            <tr>
+                                <td class="col-a @(row.BetterSide == "A" ? "is-better" : "")">@row.LeftValue</td>
+                                <th scope="row" class="col-metric">@row.Label</th>
+                                <td class="col-b @(row.BetterSide == "B" ? "is-better" : "")">@row.RightValue</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
         </section>
 
         <div class="compare-footer">
@@ -72,7 +123,7 @@
                     data-share-url="@Nav.Uri">
                 비교 링크 단톡방 공유
             </button>
-            <a class="btn-outline" href="@($"/?activity={_activitySlug}")">전체 목록으로 돌아가기</a>
+            <a class="btn-outline" href="@($"/?activity={_activitySlug}")">전체 지도·목록으로 돌아가기</a>
             <span class="share-status" data-share-status aria-live="polite"></span>
         </div>
     }
@@ -98,6 +149,8 @@
     private CompareSide? _left;
     private CompareSide? _right;
     private string? _winnerSide;
+    private string _winnerSummaryKo = string.Empty;
+    private List<DeltaRow> _deltaRows = [];
 
     protected override async Task OnInitializedAsync()
     {
@@ -126,6 +179,8 @@
         _left = await EvaluateSideAsync(PoiCatalog.ById[idA], departureKst, nowUtc);
         _right = await EvaluateSideAsync(PoiCatalog.ById[idB], departureKst, nowUtc);
         _winnerSide = PickWinner(_left, _right);
+        _winnerSummaryKo = BuildWinnerSummary(_left, _right, _winnerSide);
+        _deltaRows = BuildDeltaRows(_left, _right);
     }
 
     private async Task<CompareSide> EvaluateSideAsync(PointOfInterest poi, DateTimeOffset departureKst, DateTimeOffset nowUtc)
@@ -166,14 +221,130 @@
 
         var aWind = a.Snapshot?.WindMs ?? 99;
         var bWind = b.Snapshot?.WindMs ?? 99;
-        return aWind <= bWind ? "A" : "B";
+        if (Math.Abs(aWind - bWind) < 0.05) return null;
+        return aWind < bWind ? "A" : "B";
     }
 
-    private RenderFragment RenderCompareCard(CompareSide side, bool isWinner) => __builder =>
+    private static string BuildWinnerSummary(CompareSide a, CompareSide b, string? winner)
+    {
+        if (a.Report is null || b.Report is null)
+        {
+            return string.Empty;
+        }
+
+        if (winner is null)
+        {
+            return $"{a.Poi.Name}과(와) {b.Poi.Name} 모두 현재 조건이 거의 동일합니다. 이동 거리가 가까운 곳을 선택하세요.";
+        }
+
+        var win = winner == "A" ? a : b;
+        var lose = winner == "A" ? b : a;
+        List<string> reasons = [];
+
+        if (win.Report!.Verdict < lose.Report!.Verdict)
+        {
+            reasons.Add($"판정 우세({Labels.ToVerdictDisplay(win.Report.Verdict)} vs {Labels.ToVerdictDisplay(lose.Report.Verdict)})");
+        }
+
+        var winH = win.Timeline.BestWindow?.DurationHours ?? 0;
+        var loseH = lose.Timeline.BestWindow?.DurationHours ?? 0;
+        if (winH > loseH)
+        {
+            reasons.Add($"골든타임 +{winH - loseH}시간");
+        }
+
+        if (win.Snapshot?.WindMs is { } ww && lose.Snapshot?.WindMs is { } lw && lw - ww >= 0.3)
+        {
+            reasons.Add(string.Create(CultureInfo.InvariantCulture, $"바람 {lw - ww:0.0}m/s 더 잔잔함"));
+        }
+
+        var detail = reasons.Count > 0 ? $" ({string.Join(" · ", reasons)})" : string.Empty;
+        return $"{win.Poi.Name} 쪽이 더 유리합니다{detail}.";
+    }
+
+    private List<DeltaRow> BuildDeltaRows(CompareSide a, CompareSide b)
+    {
+        List<DeltaRow> rows = [];
+
+        var aWinH = a.Timeline.BestWindow?.DurationHours;
+        var bWinH = b.Timeline.BestWindow?.DurationHours;
+        rows.Add(new DeltaRow(
+            "48시간 골든타임",
+            aWinH is { } ah ? $"{ah}시간 연속" : "-",
+            bWinH is { } bh ? $"{bh}시간 연속" : "-",
+            CompareHigherIsBetter(aWinH, bWinH)));
+
+        rows.Add(new DeltaRow(
+            "풍속",
+            a.Snapshot?.WindMs is { } aw ? string.Create(CultureInfo.InvariantCulture, $"{aw:0.0}m/s") : "-",
+            b.Snapshot?.WindMs is { } bw ? string.Create(CultureInfo.InvariantCulture, $"{bw:0.0}m/s") : "-",
+            CompareLowerIsBetter(a.Snapshot?.WindMs, b.Snapshot?.WindMs)));
+
+        if (_activity == Activity.Fishing && (a.Poi.Terrain == Terrain.Coastal || b.Poi.Terrain == Terrain.Coastal))
+        {
+            var awave = a.Poi.Terrain == Terrain.Coastal ? a.Snapshot?.WaveM : null;
+            var bwave = b.Poi.Terrain == Terrain.Coastal ? b.Snapshot?.WaveM : null;
+            rows.Add(new DeltaRow(
+                "파고",
+                awave is { } av ? string.Create(CultureInfo.InvariantCulture, $"{av:0.00}m") : "-",
+                bwave is { } bv ? string.Create(CultureInfo.InvariantCulture, $"{bv:0.00}m") : "-",
+                CompareLowerIsBetter(awave, bwave)));
+        }
+
+        rows.Add(new DeltaRow(
+            "기온",
+            a.Snapshot?.TempC is { } at ? string.Create(CultureInfo.InvariantCulture, $"{at:0.0}℃") : "-",
+            b.Snapshot?.TempC is { } bt ? string.Create(CultureInfo.InvariantCulture, $"{bt:0.0}℃") : "-",
+            null));
+
+        rows.Add(new DeltaRow(
+            "강수량",
+            a.Snapshot?.PrecipMmH is { } ap ? string.Create(CultureInfo.InvariantCulture, $"{ap:0.0}mm/h") : "-",
+            b.Snapshot?.PrecipMmH is { } bp ? string.Create(CultureInfo.InvariantCulture, $"{bp:0.0}mm/h") : "-",
+            CompareLowerIsBetter(a.Snapshot?.PrecipMmH, b.Snapshot?.PrecipMmH)));
+
+        rows.Add(new DeltaRow(
+            "초미세먼지 (PM2.5)",
+            a.Snapshot?.Pm25 is { } apm ? string.Create(CultureInfo.InvariantCulture, $"{apm:0}㎍/㎥") : "-",
+            b.Snapshot?.Pm25 is { } bpm ? string.Create(CultureInfo.InvariantCulture, $"{bpm:0}㎍/㎥") : "-",
+            CompareLowerIsBetter(a.Snapshot?.Pm25, b.Snapshot?.Pm25)));
+
+        if (_activity is Activity.Camping or Activity.Hiking)
+        {
+            rows.Add(new DeltaRow(
+                "산불위험지수",
+                a.Snapshot?.FireRiskIndex is { } af ? $"{af}점" : "-",
+                b.Snapshot?.FireRiskIndex is { } bf ? $"{bf}점" : "-",
+                CompareLowerIsBetter(a.Snapshot?.FireRiskIndex, b.Snapshot?.FireRiskIndex)));
+        }
+
+        rows.Add(new DeltaRow(
+            a.Timeline.Briefing.PrimaryMetricLabel,
+            a.Timeline.Briefing.PrimaryMetricValue,
+            b.Timeline.Briefing.PrimaryMetricValue,
+            null));
+
+        return rows;
+    }
+
+    private static string? CompareLowerIsBetter(double? a, double? b)
+    {
+        if (a is null || b is null || Math.Abs(a.Value - b.Value) < 0.05) return null;
+        return a.Value < b.Value ? "A" : "B";
+    }
+
+    private static string? CompareHigherIsBetter(int? a, int? b)
+    {
+        if (a is null || b is null || a.Value == b.Value) return null;
+        return a.Value > b.Value ? "A" : "B";
+    }
+
+    private RenderFragment RenderCompareCard(CompareSide side, string sideCode, bool isWinner) => __builder =>
     {
         <article class="compare-card @(isWinner ? "is-winner" : "")">
             <div class="card-top">
                 <div>
+                    <span class="side-badge">포인트 @sideCode</span>
                     <h2 class="card-title">@side.Poi.Name</h2>
                     <span class="card-sub">@side.Poi.SidoName · @Labels.ToTerrainLabelKo(side.Poi.Terrain)</span>
                 </div>
@@ -183,7 +354,7 @@
                 }
             </div>
 
-            <div class="verdict-banner">
+            <div class="verdict-banner @(side.Report is not null ? GetBannerClass(side.Report.Verdict) : "")">
                 @if (side.Report is not null)
                 {
                     <span class="verdict-big @GetVerdictColorClass(side.Report.Verdict)">@Labels.ToVerdictDisplay(side.Report.Verdict)</span>
@@ -200,23 +371,21 @@
                 <div class="golden-chip num">@gw.SummaryKo</div>
             }
 
-            <dl class="compare-metrics num">
-                <div><dt>풍속</dt><dd>@(side.Snapshot?.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</dd></div>
-                @if (_activity == Activity.Fishing && side.Poi.Terrain == Terrain.Coastal)
-                {
-                    <div><dt>파고</dt><dd>@(side.Snapshot?.WaveM?.ToString("0.00", CultureInfo.InvariantCulture) ?? "-")m</dd></div>
-                }
-                <div><dt>기온</dt><dd>@(side.Snapshot?.TempC?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")℃</dd></div>
-                <div><dt>강수량</dt><dd>@(side.Snapshot?.PrecipMmH?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")mm/h</dd></div>
-                <div><dt>PM2.5</dt><dd>@(side.Snapshot?.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")㎍/㎥</dd></div>
-                @if (_activity is Activity.Camping or Activity.Hiking)
-                {
-                    <div><dt>산불지수</dt><dd>@(side.Snapshot?.FireRiskIndex is { } f ? $"{f}점" : "-")</dd></div>
-                }
-                <div><dt>@side.Timeline.Briefing.PrimaryMetricLabel</dt><dd>@side.Timeline.Briefing.PrimaryMetricValue</dd></div>
-            </dl>
+            @if (side.Timeline.Points.Count > 0)
+            {
+                <div class="mini-timeline-wrap">
+                    <span class="mini-label">향후 48시간 판정 흐름</span>
+                    <div class="mini-strip" aria-label="@($"{side.Poi.Name} 48시간 판정 추이")">
+                        @foreach (var pt in side.Timeline.Points)
+                        {
+                            <span class="mini-cell mini-@Labels.ToVerdictSlug(pt.Verdict)"
+                                  title="@($"{pt.TimeKst:MM/dd HH:mm} · {Labels.ToVerdictDisplay(pt.Verdict)}")"></span>
+                        }
+                    </div>
+                </div>
+            }
 
-            <a class="btn-outline card-cta" href="@($"/v/{side.Poi.Id}/{_activitySlug}/{_slot}")">상세 타임라인 보기</a>
+            <a class="btn-outline card-cta" href="@($"/v/{side.Poi.Id}/{_activitySlug}/{_slot}")">상세 48시간 타임라인 보기 →</a>
         </article>
     };
 
@@ -231,9 +400,23 @@
         _ => ""
     };
 
+    private static string GetBannerClass(Verdict verdict) => verdict switch
+    {
+        Verdict.Go => "banner-go",
+        Verdict.Caution => "banner-caution",
+        Verdict.NoGo => "banner-nogo",
+        _ => ""
+    };
+
     private sealed record CompareSide(
         PointOfInterest Poi,
         ConditionSnapshot? Snapshot,
         VerdictReport? Report,
         TimelineSummary Timeline);
+
+    private sealed record DeltaRow(
+        string Label,
+        string LeftValue,
+        string RightValue,
+        string? BetterSide);
 }

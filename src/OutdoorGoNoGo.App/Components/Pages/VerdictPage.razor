@@ -93,8 +93,41 @@ else
                         </button>
                     </div>
 
-                    <h1 class="verdict-word">@Labels.ToVerdictDisplay(_report.Verdict)</h1>
-                    <p class="verdict-summary">@Labels.ToVerdictSummaryKo(_report.Verdict)</p>
+                    <div class="verdict-hero-row">
+                        <div>
+                            <h1 class="verdict-word">@Labels.ToVerdictDisplay(_report.Verdict)</h1>
+                            <p class="verdict-summary">@Labels.ToVerdictSummaryKo(_report.Verdict)</p>
+                        </div>
+                    </div>
+
+                    <div class="kpi-strip num" aria-label="출발 시각 핵심 환경 수치">
+                        <div class="kpi-tile">
+                            <span class="kpi-label"><span class="kpi-dot @GetDotClass(Metric.Wind, _snapshot.WindMs is null)"></span>풍속</span>
+                            <strong class="kpi-val">@FormatNullable(_snapshot.WindMs, "0.0", "m/s")</strong>
+                        </div>
+                        <div class="kpi-tile">
+                            <span class="kpi-label"><span class="kpi-dot @GetDotClass(Metric.Temperature, _snapshot.TempC is null)"></span>기온</span>
+                            <strong class="kpi-val">@FormatNullable(_snapshot.TempC, "0.0", "℃")</strong>
+                        </div>
+                        <div class="kpi-tile">
+                            <span class="kpi-label"><span class="kpi-dot @GetDotClass(Metric.Precip, _snapshot.PrecipMmH is null)"></span>강수</span>
+                            <strong class="kpi-val">@FormatNullable(_snapshot.PrecipMmH, "0.0", "mm")</strong>
+                        </div>
+                        @if (_activity == Activity.Fishing && _spot.Terrain == Terrain.Coastal)
+                        {
+                            <div class="kpi-tile">
+                                <span class="kpi-label"><span class="kpi-dot @GetDotClass(Metric.Wave, _snapshot.WaveM is null)"></span>파고</span>
+                                <strong class="kpi-val">@FormatNullable(_snapshot.WaveM, "0.00", "m")</strong>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="kpi-tile">
+                                <span class="kpi-label"><span class="kpi-dot @GetDotClass(Metric.Pm25, _snapshot.Pm25 is null)"></span>PM2.5</span>
+                                <strong class="kpi-val">@FormatNullable(_snapshot.Pm25, "0", "㎍/㎥")</strong>
+                            </div>
+                        }
+                    </div>
 
                     @if (_timeline?.BestWindow is { } bestWin)
                     {
@@ -245,22 +278,29 @@ else
                     <div class="section-head">
                         <h2 class="section-heading">48시간 출발 판정 타임라인 &amp; 기상 추이</h2>
                         <div class="timeline-readout num" data-timeline-readout>
-                            시간 칸을 탭하거나 마우스를 올리면 상세 수치가 표시됩니다
+                            @_initialReadout
                         </div>
                     </div>
 
                     <div class="heat-strip" role="list" aria-label="시간별 판정 바">
-                        @foreach (var pt in _timeline.Points)
+                        @for (var i = 0; i < _timeline.Points.Count; i++)
                         {
+                            var pt = _timeline.Points[i];
                             var slug = Labels.ToVerdictSlug(pt.Verdict);
-                            var desc = $"{pt.TimeKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture)} · {Labels.ToVerdictDisplay(pt.Verdict)} · 바람 {pt.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-"}m/s · 기온 {pt.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-"}℃ · 강수 {pt.PrecipMmH?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-"}mm";
+                            var desc = FormatPointDetail(pt);
+                            var cx = _pointXCoords.Count > i ? _pointXCoords[i] : 36.0;
                             <button type="button"
-                                    class="heat-cell heat-@slug"
+                                    class="heat-cell heat-@slug @(i == 0 ? "is-selected" : "") @(pt.TimeKst.Hour == 0 ? "is-midnight" : "")"
                                     data-timeline-cell
                                     data-detail="@desc"
+                                    data-chart-x="@cx.ToString("0.0", CultureInfo.InvariantCulture)"
                                     title="@desc"
                                     aria-label="@desc">
-                                @if (pt.TimeKst.Hour % 6 == 0)
+                                @if (pt.TimeKst.Hour == 0)
+                                {
+                                    <span class="heat-tick heat-tick-day num">@pt.TimeKst.ToString("MM/dd", CultureInfo.InvariantCulture)</span>
+                                }
+                                else if (pt.TimeKst.Hour % 6 == 0)
                                 {
                                     <span class="heat-tick num">@pt.TimeKst.ToString("HH", CultureInfo.InvariantCulture)</span>
                                 }
@@ -270,14 +310,22 @@ else
 
                     <div class="chart-wrap">
                         <div class="chart-legend">
-                            <span class="c-leg"><span class="line-swatch line-wind"></span>풍속 (m/s, 실선)</span>
-                            <span class="c-leg"><span class="line-swatch line-temp"></span>기온 (℃, 점선)</span>
+                            <span class="c-leg"><span class="line-swatch line-wind"></span>풍속 (m/s, 좌축)</span>
+                            <span class="c-leg"><span class="line-swatch line-temp"></span>기온 (℃, 우축)</span>
                             <span class="c-leg"><span class="bar-swatch"></span>강수 (mm/h)</span>
                         </div>
-                        <svg viewBox="0 0 720 170" class="trend-svg" role="img" aria-label="향후 48시간 풍속, 기온, 강수 추이 그래프">
-                            <line x1="36" y1="20" x2="704" y2="20" stroke="var(--border-subtle)" stroke-width="1" />
-                            <line x1="36" y1="80" x2="704" y2="80" stroke="var(--border-subtle)" stroke-width="1" />
-                            <line x1="36" y1="140" x2="704" y2="140" stroke="var(--border-strong)" stroke-width="1" />
+                        <svg viewBox="0 0 740 174" class="trend-svg" role="img" aria-label="향후 48시간 풍속, 기온, 강수 추이 그래프">
+                            <line x1="38" y1="20" x2="692" y2="20" stroke="var(--border-subtle)" stroke-width="1" />
+                            <line x1="38" y1="80" x2="692" y2="80" stroke="var(--border-subtle)" stroke-width="1" stroke-dasharray="3 3" />
+                            <line x1="38" y1="140" x2="692" y2="140" stroke="var(--border-strong)" stroke-width="1" />
+                            @foreach (var mx in _midnightXs)
+                            {
+                                <line x1="@mx.ToString("0.0", CultureInfo.InvariantCulture)" y1="16" x2="@mx.ToString("0.0", CultureInfo.InvariantCulture)" y2="144" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="2 3" />
+                            }
+                            @if (!string.IsNullOrEmpty(_windAreaPath))
+                            {
+                                <polygon points="@_windAreaPath" fill="var(--accent)" fill-opacity="0.10" />
+                            }
                             @foreach (var bar in _precipBars)
                             {
                                 <rect x="@bar.X.ToString("0.0", CultureInfo.InvariantCulture)"
@@ -285,7 +333,7 @@ else
                                       width="@bar.W.ToString("0.0", CultureInfo.InvariantCulture)"
                                       height="@bar.H.ToString("0.0", CultureInfo.InvariantCulture)"
                                       fill="var(--accent)"
-                                      fill-opacity="0.28"
+                                      fill-opacity="0.34"
                                       rx="2" />
                             }
                             @if (!string.IsNullOrEmpty(_windPath))
@@ -296,12 +344,15 @@ else
                             {
                                 <polyline points="@_tempPath" fill="none" stroke="var(--sun-amber)" stroke-width="2.2" stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round" />
                             }
-                            <text x="6" y="24" font-size="11" fill="var(--text-muted)">@_windMaxLabel</text>
-                            <text x="6" y="144" font-size="11" fill="var(--text-muted)">0</text>
+                            <line data-chart-cursor x1="38" y1="16" x2="38" y2="144" stroke="var(--text-primary)" stroke-width="1.5" stroke-opacity="0.55" />
+                            <text x="4" y="24" font-size="11" fill="var(--accent)" font-weight="600">@_windMaxLabel</text>
+                            <text x="4" y="144" font-size="11" fill="var(--text-muted)">0</text>
+                            <text x="736" y="24" text-anchor="end" font-size="11" fill="var(--sun-amber)" font-weight="600">@_tempMaxLabel</text>
+                            <text x="736" y="144" text-anchor="end" font-size="11" fill="var(--sun-amber)">@_tempMinLabel</text>
                             @foreach (var tick in _axisTicks)
                             {
                                 <g>
-                                    <text x="@tick.X.ToString("0.0", CultureInfo.InvariantCulture)" y="160" text-anchor="middle" font-size="11" fill="var(--text-muted)">@tick.Label</text>
+                                    <text x="@tick.X.ToString("0.0", CultureInfo.InvariantCulture)" y="162" text-anchor="middle" font-size="11" fill="var(--text-muted)">@tick.Label</text>
                                 </g>
                             }
                         </svg>
@@ -467,8 +518,14 @@ else
     private TimelineSummary? _timeline;
 
     private string _windPath = string.Empty;
+    private string _windAreaPath = string.Empty;
     private string _tempPath = string.Empty;
-    private string _windMaxLabel = "15";
+    private string _windMaxLabel = "15m/s";
+    private string _tempMaxLabel = "25℃";
+    private string _tempMinLabel = "-5℃";
+    private string _initialReadout = string.Empty;
+    private List<double> _pointXCoords = [];
+    private List<double> _midnightXs = [];
     private List<PrecipBar> _precipBars = [];
     private List<AxisTick> _axisTicks = [];
 
@@ -558,7 +615,11 @@ else
     private void BuildSvgChartData(IReadOnlyList<HourlyVerdictPoint> pts)
     {
         _windPath = string.Empty;
+        _windAreaPath = string.Empty;
         _tempPath = string.Empty;
+        _initialReadout = string.Empty;
+        _pointXCoords = [];
+        _midnightXs = [];
         _precipBars = [];
         _axisTicks = [];
 
@@ -567,8 +628,10 @@ else
             return;
         }
 
-        const double left = 36.0;
-        const double right = 704.0;
+        _initialReadout = FormatPointDetail(pts[0]);
+
+        const double left = 38.0;
+        const double right = 692.0;
         const double top = 20.0;
         const double bottom = 140.0;
         var spanX = right - left;
@@ -581,9 +644,13 @@ else
         var minTemp = temps.Count > 0 ? Math.Floor(temps.Min() - 2.0) : -5.0;
         var maxTemp = temps.Count > 0 ? Math.Ceiling(temps.Max() + 2.0) : 25.0;
         var tempRange = Math.Max(5.0, maxTemp - minTemp);
+        _tempMaxLabel = string.Create(CultureInfo.InvariantCulture, $"{maxTemp:0}℃");
+        _tempMinLabel = string.Create(CultureInfo.InvariantCulture, $"{minTemp:0}℃");
 
         List<string> windCoords = new(pts.Count);
         List<string> tempCoords = new(pts.Count);
+        double? firstWindX = null;
+        double? lastWindX = null;
         var stepX = spanX / (pts.Count - 1);
         var barW = Math.Max(4.0, stepX * 0.55);
 
@@ -591,11 +658,19 @@ else
         {
             var pt = pts[i];
             var x = left + i * stepX;
+            _pointXCoords.Add(x);
+
+            if (pt.TimeKst.Hour == 0 && i > 0)
+            {
+                _midnightXs.Add(x);
+            }
 
             if (pt.WindMs is { } w)
             {
                 var y = bottom - Math.Clamp(w / maxWind, 0.0, 1.0) * spanY;
                 windCoords.Add(string.Create(CultureInfo.InvariantCulture, $"{x:0.0},{y:0.0}"));
+                firstWindX ??= x;
+                lastWindX = x;
             }
 
             if (pt.TempC is { } t)
@@ -617,7 +692,37 @@ else
         }
 
         _windPath = string.Join(" ", windCoords);
+        if (windCoords.Count >= 2 && firstWindX is { } fx && lastWindX is { } lx)
+        {
+            _windAreaPath = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{fx:0.0},{bottom:0.0} {_windPath} {lx:0.0},{bottom:0.0}");
+        }
+
         _tempPath = string.Join(" ", tempCoords);
+    }
+
+    private string FormatPointDetail(HourlyVerdictPoint pt)
+    {
+        var third = _activity == Activity.Fishing && _spot?.Terrain == Terrain.Coastal
+            ? $"파고 {pt.WaveM?.ToString("0.00", CultureInfo.InvariantCulture) ?? "-"}m"
+            : $"PM2.5 {pt.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-"}";
+        return $"{pt.TimeKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture)} · {Labels.ToVerdictDisplay(pt.Verdict)} · 바람 {pt.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-"}m/s · 기온 {pt.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-"}℃ · 강수 {pt.PrecipMmH?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-"}mm · {third}";
+    }
+
+    private string GetDotClass(Metric metric, bool isMissing)
+    {
+        if (isMissing || _spot is null || _snapshot is null)
+        {
+            return "dot-missing";
+        }
+
+        return VerdictEngine.EvaluateMetricLevel(_activity, _spot, _snapshot, _departureKst, metric, _thresholdOverride) switch
+        {
+            Verdict.NoGo => "dot-nogo",
+            Verdict.Caution => "dot-caution",
+            _ => "dot-go"
+        };
     }
 
     private string BuildCompactTimelineCodes()
