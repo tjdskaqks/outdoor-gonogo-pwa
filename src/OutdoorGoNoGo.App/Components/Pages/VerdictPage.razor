@@ -5,11 +5,11 @@
 
 @if (_notFound || _spot is null)
 {
-    <PageTitle>거점을 찾을 수 없습니다 | 아웃도어 출발판정</PageTitle>
+    <PageTitle>포인트를 찾을 수 없습니다 | 아웃도어 출발판정</PageTitle>
     <div class="container not-found-box">
-        <h1>요청하신 거점 또는 활동이 없습니다</h1>
-        <p>주소를 확인하거나 전체 거점 목록에서 다시 선택해 주세요.</p>
-        <a class="btn-primary" href="/">전체 거점 목록으로 이동</a>
+        <h1>요청하신 포인트 또는 활동이 없습니다</h1>
+        <p>주소를 확인하거나 전체 포인트 목록에서 다시 선택해 주세요.</p>
+        <a class="btn-primary" href="/">전국 포인트 목록으로 이동</a>
     </div>
 }
 else
@@ -50,87 +50,264 @@ else
 
         @if (_report is null || _snapshot is null)
         {
-            <section class="verdict-stage stage-missing">
+            <section class="verdict-card stage-missing">
                 <div class="spot-heading">
                     <span class="spot-title">@_spot.Name</span>
                     <span class="spot-detail">@_spot.SidoName · @Labels.ToTerrainLabelKo(_spot.Terrain) · @_departureKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 기준</span>
                 </div>
                 <h1 class="verdict-word">데이터 수집 중</h1>
-                <p class="verdict-summary">해당 시간대의 기상 스냅샷을 아직 불러오고 있습니다. 잠시 후 새로고침해 주세요.</p>
+                <p class="verdict-summary">해당 시간대의 기상 스냅샷을 불러오고 있습니다. 잠시 후 새로고침해 주세요.</p>
             </section>
         }
         else
         {
-            <section class="verdict-stage @GetStageClass(_report.Verdict)">
-                <div class="spot-heading">
-                    <div class="spot-title-row">
-                        <span class="spot-title">@_spot.Name</span>
-                        @if (_report.Freshness == Freshness.Estimated)
+            <div class="dashboard-grid">
+                <section class="verdict-card @GetStageClass(_report.Verdict)">
+                    <div class="card-header-row">
+                        <div class="spot-heading">
+                            <div class="spot-title-row">
+                                <span class="spot-title">@_spot.Name</span>
+                                @if (_report.Freshness == Freshness.Estimated)
+                                {
+                                    <span class="status-cell status-estimated">추정</span>
+                                }
+                                else if (_report.Freshness == Freshness.Stale)
+                                {
+                                    <span class="status-cell status-caution">지연</span>
+                                }
+                            </div>
+                            <span class="spot-detail num">@_spot.SidoName · @Labels.ToTerrainLabelKo(_spot.Terrain) · @Labels.ToActivityLabelKo(_activity) · @_departureKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 출발</span>
+                        </div>
+
+                        <button type="button"
+                                class="fav-btn"
+                                data-fav-toggle
+                                data-poi-id="@_spot.Id"
+                                data-poi-name="@_spot.Name"
+                                data-poi-sido="@_spot.SidoName"
+                                aria-pressed="false"
+                                aria-label="@($"{_spot.Name} 즐겨찾기")">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                            </svg>
+                        </button>
+                    </div>
+
+                    <h1 class="verdict-word">@Labels.ToVerdictDisplay(_report.Verdict)</h1>
+                    <p class="verdict-summary">@Labels.ToVerdictSummaryKo(_report.Verdict)</p>
+
+                    @if (_timeline?.BestWindow is { } bestWin)
+                    {
+                        <div class="golden-banner num">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9" />
+                                <polyline points="12 7 12 12 15.5 14" />
+                            </svg>
+                            <span>@bestWin.SummaryKo</span>
+                        </div>
+                    }
+
+                    @if (_report.TopFactors.Count > 0)
+                    {
+                        <ul class="factor-list">
+                            @foreach (var factor in _report.TopFactors)
+                            {
+                                <li>
+                                    <span class="status-cell @GetStatusClass(factor.Level)">@Labels.ToMetricLabelKo(factor.Metric)</span>
+                                    <span>@factor.MessageKo</span>
+                                </li>
+                            }
+                        </ul>
+                    }
+
+                    @if (_report.Freshness is Freshness.Stale or Freshness.Estimated || _report.MissingMetrics.Count > 0)
+                    {
+                        <div class="advisory-notes">
+                            @if (_report.Freshness == Freshness.Stale)
+                            {
+                                <p class="advisory-line">수집 지연: 마지막 갱신 후 3시간 경과 (@_snapshot.FetchedAt.ToOffset(KstOffset).ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) KST)</p>
+                            }
+                            @if (_report.Freshness == Freshness.Estimated)
+                            {
+                                <p class="advisory-line">추정 안내: 일부 공공 기관 응답 지연으로 직전 관측 스냅샷이 반영되었습니다.</p>
+                            }
+                            @if (_report.MissingMetrics.Count > 0)
+                            {
+                                <p class="advisory-line">결측 지표: @string.Join(", ", _report.MissingMetrics.Select(Labels.ToMetricLabelKo))</p>
+                            }
+                        </div>
+                    }
+
+                    <div class="action-cluster">
+                        <button type="button"
+                                class="btn-primary"
+                                data-share-card
+                                data-card-spot="@_spot.Name"
+                                data-card-region="@($"{_spot.SidoName} · {Labels.ToTerrainLabelKo(_spot.Terrain)}")"
+                                data-card-activity="@Labels.ToActivityLabelKo(_activity)"
+                                data-card-time="@_departureKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture)"
+                                data-card-verdict="@Labels.ToVerdictDisplay(_report.Verdict)"
+                                data-card-summary="@Labels.ToVerdictSummaryKo(_report.Verdict)"
+                                data-card-golden="@(_timeline?.BestWindow?.SummaryKo ?? string.Empty)"
+                                data-card-wind="@FormatNullable(_snapshot.WindMs, "0.0", "m/s")"
+                                data-card-temp="@FormatNullable(_snapshot.TempC, "0.0", "℃")"
+                                data-card-third-label="@(_activity == Activity.Fishing && _spot.Terrain == Terrain.Coastal ? "파고" : "PM2.5")"
+                                data-card-third-val="@(_activity == Activity.Fishing && _spot.Terrain == Terrain.Coastal ? FormatNullable(_snapshot.WaveM, "0.00", "m") : FormatNullable(_snapshot.Pm25, "0", "㎍/㎥"))"
+                                data-card-tip="@(_timeline?.Briefing.GearTipKo ?? string.Empty)"
+                                data-card-timeline="@BuildCompactTimelineCodes()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="3" width="18" height="18" rx="2" />
+                                <circle cx="8.5" cy="8.5" r="1.5" />
+                                <polyline points="21 15 16 10 5 21" />
+                            </svg>
+                            <span>리포트 카드 저장·공유</span>
+                        </button>
+
+                        <button type="button"
+                                class="btn-outline"
+                                data-share
+                                data-share-title="@_ogTitle"
+                                data-share-text="@_ogDescription"
+                                data-share-url="@_canonicalUrl">
+                            링크 공유
+                        </button>
+
+                        <button type="button"
+                                class="btn-outline"
+                                data-push-subscribe
+                                data-spot-id="@_spot.Id"
+                                data-activity="@_activitySlug">
+                            전환 알림
+                        </button>
+
+                        <a class="btn-outline" href="@($"/compare?a={_spot.Id}&activity={_activitySlug}&slot={_normalizedSlot}")">
+                            다른 곳과 비교
+                        </a>
+                    </div>
+                    <p class="action-status" data-share-status aria-live="polite"></p>
+                    <p class="action-status" data-push-status aria-live="polite"></p>
+                </section>
+
+                @if (_timeline?.Briefing is { } briefing)
+                {
+                    <aside class="briefing-card" aria-label="활동별 현장 특화 브리핑">
+                        <h2 class="briefing-heading">@briefing.HeadlineKo</h2>
+
+                        @if (_activity == Activity.Hiking && briefing.SunriseKst is { } sr && briefing.SunsetKst is { } ss && briefing.DaylightProgressPct is { } pct)
                         {
-                            <span class="status-cell status-estimated">추정</span>
+                            var angleRad = Math.PI * (1.0 - pct / 100.0);
+                            var sunX = 110.0 + 86.0 * Math.Cos(angleRad);
+                            var sunY = 98.0 - 80.0 * Math.Sin(angleRad);
+                            <div class="sun-arc-wrap">
+                                <svg viewBox="0 0 220 112" class="sun-arc-svg" role="img" aria-label="일출 및 일몰 태양 진행도">
+                                    <path d="M 24 98 A 86 80 0 0 1 196 98" fill="none" stroke="var(--border-strong)" stroke-width="3" stroke-dasharray="4 4" />
+                                    <line x1="14" y1="98" x2="206" y2="98" stroke="var(--border-subtle)" stroke-width="1.5" />
+                                    <circle cx="@sunX.ToString("0.0", CultureInfo.InvariantCulture)" cy="@sunY.ToString("0.0", CultureInfo.InvariantCulture)" r="7.5" fill="var(--sun-amber)" stroke="var(--bg-surface)" stroke-width="2" />
+                                    <text x="24" y="110" text-anchor="middle" font-size="11" fill="var(--text-muted)">일출 @sr.ToString("HH:mm", CultureInfo.InvariantCulture)</text>
+                                    <text x="196" y="110" text-anchor="middle" font-size="11" fill="var(--text-muted)">일몰 @ss.ToString("HH:mm", CultureInfo.InvariantCulture)</text>
+                                </svg>
+                            </div>
                         }
-                        else if (_report.Freshness == Freshness.Stale)
+
+                        @if (_activity == Activity.Fishing && briefing.Tide is { } tide)
                         {
-                            <span class="status-cell status-caution">지연</span>
+                            <div class="tide-box">
+                                <div class="tide-top">
+                                    <span class="tide-name">@tide.TideLabelKo</span>
+                                    <span class="tide-phase">@tide.PhaseLabelKo (음력 @tide.MoonAgeDays.ToString("0.0", CultureInfo.InvariantCulture)일)</span>
+                                </div>
+                                <div class="tide-meter" aria-label="@($"조류 세기 {tide.FlowStrengthKo}")">
+                                    <span class="tide-bar @(tide.FlowStrengthKo is "강함" ? "bar-strong" : tide.FlowStrengthKo is "보통" ? "bar-mid" : "bar-calm")"></span>
+                                </div>
+                                <span class="tide-flow">조류 세기: @tide.FlowStrengthKo</span>
+                            </div>
+                        }
+
+                        <div class="briefing-stats num">
+                            <div class="b-stat">
+                                <span class="b-label">@briefing.PrimaryMetricLabel</span>
+                                <strong class="b-value">@briefing.PrimaryMetricValue</strong>
+                            </div>
+                            <div class="b-stat">
+                                <span class="b-label">@briefing.SecondaryMetricLabel</span>
+                                <strong class="b-value">@briefing.SecondaryMetricValue</strong>
+                            </div>
+                        </div>
+
+                        <p class="briefing-tip">@briefing.GearTipKo</p>
+                    </aside>
+                }
+            </div>
+
+            @if (_timeline is not null && _timeline.Points.Count > 1)
+            {
+                <section class="timeline-section" aria-label="48시간 판정 타임라인 및 기상 추이">
+                    <div class="section-head">
+                        <h2 class="section-heading">48시간 출발 판정 타임라인 &amp; 기상 추이</h2>
+                        <div class="timeline-readout num" data-timeline-readout>
+                            시간 칸을 탭하거나 마우스를 올리면 상세 수치가 표시됩니다
+                        </div>
+                    </div>
+
+                    <div class="heat-strip" role="list" aria-label="시간별 판정 바">
+                        @foreach (var pt in _timeline.Points)
+                        {
+                            var slug = Labels.ToVerdictSlug(pt.Verdict);
+                            var desc = $"{pt.TimeKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture)} · {Labels.ToVerdictDisplay(pt.Verdict)} · 바람 {pt.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-"}m/s · 기온 {pt.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-"}℃ · 강수 {pt.PrecipMmH?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-"}mm";
+                            <button type="button"
+                                    class="heat-cell heat-@slug"
+                                    data-timeline-cell
+                                    data-detail="@desc"
+                                    title="@desc"
+                                    aria-label="@desc">
+                                @if (pt.TimeKst.Hour % 6 == 0)
+                                {
+                                    <span class="heat-tick num">@pt.TimeKst.ToString("HH", CultureInfo.InvariantCulture)</span>
+                                }
+                            </button>
                         }
                     </div>
-                    <span class="spot-detail num">@_spot.SidoName · @Labels.ToTerrainLabelKo(_spot.Terrain) · @Labels.ToActivityLabelKo(_activity) · @_departureKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 출발</span>
-                </div>
 
-                <h1 class="verdict-word">@Labels.ToVerdictDisplay(_report.Verdict)</h1>
-                <p class="verdict-summary">@Labels.ToVerdictSummaryKo(_report.Verdict)</p>
-
-                @if (_report.TopFactors.Count > 0)
-                {
-                    <ul class="factor-list">
-                        @foreach (var factor in _report.TopFactors)
-                        {
-                            <li>
-                                <span class="status-cell @GetStatusClass(factor.Level)">@Labels.ToMetricLabelKo(factor.Metric)</span>
-                                <span>@factor.MessageKo</span>
-                            </li>
-                        }
-                    </ul>
-                }
-
-                @if (_report.Freshness is Freshness.Stale or Freshness.Estimated || _report.MissingMetrics.Count > 0)
-                {
-                    <div class="advisory-notes">
-                        @if (_report.Freshness == Freshness.Stale)
-                        {
-                            <p class="advisory-line">수집 지연 안내: 마지막 갱신 후 3시간이 지났습니다(@_snapshot.FetchedAt.ToOffset(KstOffset).ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 기준).</p>
-                        }
-                        @if (_report.Freshness == Freshness.Estimated)
-                        {
-                            <p class="advisory-line">추정 안내: 일부 공공 기관 응답 지연으로 직전 관측 스냅샷 폴백 값이 반영되었습니다.</p>
-                        }
-                        @if (_report.MissingMetrics.Count > 0)
-                        {
-                            <p class="advisory-line">결측 지표: @string.Join(", ", _report.MissingMetrics.Select(Labels.ToMetricLabelKo))</p>
-                        }
+                    <div class="chart-wrap">
+                        <div class="chart-legend">
+                            <span class="c-leg"><span class="line-swatch line-wind"></span>풍속 (m/s, 실선)</span>
+                            <span class="c-leg"><span class="line-swatch line-temp"></span>기온 (℃, 점선)</span>
+                            <span class="c-leg"><span class="bar-swatch"></span>강수 (mm/h)</span>
+                        </div>
+                        <svg viewBox="0 0 720 170" class="trend-svg" role="img" aria-label="향후 48시간 풍속, 기온, 강수 추이 그래프">
+                            <line x1="36" y1="20" x2="704" y2="20" stroke="var(--border-subtle)" stroke-width="1" />
+                            <line x1="36" y1="80" x2="704" y2="80" stroke="var(--border-subtle)" stroke-width="1" />
+                            <line x1="36" y1="140" x2="704" y2="140" stroke="var(--border-strong)" stroke-width="1" />
+                            @foreach (var bar in _precipBars)
+                            {
+                                <rect x="@bar.X.ToString("0.0", CultureInfo.InvariantCulture)"
+                                      y="@bar.Y.ToString("0.0", CultureInfo.InvariantCulture)"
+                                      width="@bar.W.ToString("0.0", CultureInfo.InvariantCulture)"
+                                      height="@bar.H.ToString("0.0", CultureInfo.InvariantCulture)"
+                                      fill="var(--accent)"
+                                      fill-opacity="0.28"
+                                      rx="2" />
+                            }
+                            @if (!string.IsNullOrEmpty(_windPath))
+                            {
+                                <polyline points="@_windPath" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+                            }
+                            @if (!string.IsNullOrEmpty(_tempPath))
+                            {
+                                <polyline points="@_tempPath" fill="none" stroke="var(--sun-amber)" stroke-width="2.2" stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round" />
+                            }
+                            <text x="6" y="24" font-size="11" fill="var(--text-muted)">@_windMaxLabel</text>
+                            <text x="6" y="144" font-size="11" fill="var(--text-muted)">0</text>
+                            @foreach (var tick in _axisTicks)
+                            {
+                                <g>
+                                    <text x="@tick.X.ToString("0.0", CultureInfo.InvariantCulture)" y="160" text-anchor="middle" font-size="11" fill="var(--text-muted)">@tick.Label</text>
+                                </g>
+                            }
+                        </svg>
                     </div>
-                }
-
-                <div class="share-bar">
-                    <button type="button"
-                            class="btn-primary"
-                            data-share
-                            data-share-title="@_ogTitle"
-                            data-share-text="@_ogDescription"
-                            data-share-url="@_canonicalUrl">
-                        단톡방에 판정 공유
-                    </button>
-                    <button type="button"
-                            class="btn-secondary"
-                            data-push-subscribe
-                            data-spot-id="@_spot.Id"
-                            data-activity="@_activitySlug">
-                        전환 알림 받기
-                    </button>
-                    <span class="share-status" data-share-status aria-live="polite"></span>
-                    <span class="share-status" data-push-status aria-live="polite"></span>
-                </div>
-            </section>
+                </section>
+            }
 
             <section class="preset-section" aria-label="장비 및 민감도 기준 설정">
                 <form method="get" action="@($"/v/{_spot.Id}/{_activitySlug}/{_normalizedSlot}")" class="preset-form">
@@ -167,7 +344,7 @@ else
                                 <span>PM2.5 불가 (㎍/㎥)</span>
                                 <input type="number" step="5" min="10" max="200" name="pm25NoGo" value="@Pm25NoGo?.ToString(CultureInfo.InvariantCulture)" placeholder="예: 35" />
                             </label>
-                            <button type="submit" class="btn-apply">적용</button>
+                            <button type="submit" class="btn-outline">적용</button>
                         </div>
                     </details>
                 </form>
@@ -244,7 +421,7 @@ else
         }
 
         <div class="back-row">
-            <a class="back-link" href="@($"/?activity={_activitySlug}")">전국 거점 목록으로 돌아가기</a>
+            <a class="back-link" href="@($"/?activity={_activitySlug}")">전국 200개 포인트 지도·목록으로 돌아가기</a>
         </div>
     </div>
 }
@@ -287,6 +464,13 @@ else
     private IReadOnlyList<DepartureSlotOption> _slotOptions = [];
     private ConditionSnapshot? _snapshot;
     private VerdictReport? _report;
+    private TimelineSummary? _timeline;
+
+    private string _windPath = string.Empty;
+    private string _tempPath = string.Empty;
+    private string _windMaxLabel = "15";
+    private List<PrecipBar> _precipBars = [];
+    private List<AxisTick> _axisTicks = [];
 
     private string _pageTitle = "아웃도어 출발판정";
     private string _ogTitle = "아웃도어 출발판정";
@@ -337,7 +521,6 @@ else
         var rawSnapshot = await Store.GetAsync(backingSpotId, departureHourUtc);
         if (rawSnapshot is not null)
         {
-            // 일몰 시각은 POI 자체의 정확한 위경도로 로컬 SunCalc 계산
             var (_, sunset) = SunCalc.GetSunTimesKst(spot.Lat, spot.Lon, DateOnly.FromDateTime(_departureKst.Date));
             _snapshot = rawSnapshot with { Sunset = sunset };
         }
@@ -349,6 +532,11 @@ else
         _report = _snapshot is not null
             ? VerdictEngine.Evaluate(activity, spot, _snapshot, _departureKst, nowUtc, _thresholdOverride)
             : null;
+
+        var nowHourUtc = new DateTimeOffset(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, nowUtc.UtcDateTime.Day, nowUtc.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
+        var range = await Store.GetRangeAsync(backingSpotId, nowHourUtc, nowHourUtc.AddHours(48));
+        _timeline = TimelineAnalyzer.Analyze(activity, spot, range, _departureKst, nowUtc, _thresholdOverride);
+        BuildSvgChartData(_timeline.Points);
 
         var verdictSlug = _report is not null ? Labels.ToVerdictSlug(_report.Verdict) : "caution";
         var verdictDisplay = _report is not null ? Labels.ToVerdictDisplay(_report.Verdict) : "수집 중";
@@ -365,6 +553,86 @@ else
 
         _canonicalUrl = $"{Nav.BaseUri}v/{spot.Id}/{_activitySlug}/{_normalizedSlot}{BuildQueryString()}";
         _ogImageUrl = $"{Nav.BaseUri}og/{_activitySlug}-{verdictSlug}.png";
+    }
+
+    private void BuildSvgChartData(IReadOnlyList<HourlyVerdictPoint> pts)
+    {
+        _windPath = string.Empty;
+        _tempPath = string.Empty;
+        _precipBars = [];
+        _axisTicks = [];
+
+        if (pts.Count < 2)
+        {
+            return;
+        }
+
+        const double left = 36.0;
+        const double right = 704.0;
+        const double top = 20.0;
+        const double bottom = 140.0;
+        var spanX = right - left;
+        var spanY = bottom - top;
+
+        var maxWind = Math.Max(12.0, Math.Ceiling(pts.Max(static p => p.WindMs ?? 0.0) + 2.0));
+        _windMaxLabel = string.Create(CultureInfo.InvariantCulture, $"{maxWind:0}m/s");
+
+        var temps = pts.Where(static p => p.TempC.HasValue).Select(static p => p.TempC!.Value).ToList();
+        var minTemp = temps.Count > 0 ? Math.Floor(temps.Min() - 2.0) : -5.0;
+        var maxTemp = temps.Count > 0 ? Math.Ceiling(temps.Max() + 2.0) : 25.0;
+        var tempRange = Math.Max(5.0, maxTemp - minTemp);
+
+        List<string> windCoords = new(pts.Count);
+        List<string> tempCoords = new(pts.Count);
+        var stepX = spanX / (pts.Count - 1);
+        var barW = Math.Max(4.0, stepX * 0.55);
+
+        for (var i = 0; i < pts.Count; i++)
+        {
+            var pt = pts[i];
+            var x = left + i * stepX;
+
+            if (pt.WindMs is { } w)
+            {
+                var y = bottom - Math.Clamp(w / maxWind, 0.0, 1.0) * spanY;
+                windCoords.Add(string.Create(CultureInfo.InvariantCulture, $"{x:0.0},{y:0.0}"));
+            }
+
+            if (pt.TempC is { } t)
+            {
+                var y = bottom - Math.Clamp((t - minTemp) / tempRange, 0.0, 1.0) * spanY;
+                tempCoords.Add(string.Create(CultureInfo.InvariantCulture, $"{x:0.0},{y:0.0}"));
+            }
+
+            if (pt.PrecipMmH is > 0.0 and var pr)
+            {
+                var h = Math.Clamp(pr / 12.0, 0.05, 1.0) * spanY;
+                _precipBars.Add(new PrecipBar(x - barW * 0.5, bottom - h, barW, h));
+            }
+
+            if (i == 0 || i == pts.Count - 1 || pt.TimeKst.Hour % 12 == 0)
+            {
+                _axisTicks.Add(new AxisTick(x, pt.TimeKst.ToString("dd일 HH시", CultureInfo.InvariantCulture)));
+            }
+        }
+
+        _windPath = string.Join(" ", windCoords);
+        _tempPath = string.Join(" ", tempCoords);
+    }
+
+    private string BuildCompactTimelineCodes()
+    {
+        if (_timeline is null || _timeline.Points.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(",", _timeline.Points.Take(24).Select(static p => p.Verdict switch
+        {
+            Verdict.Go => "G",
+            Verdict.Caution => "C",
+            _ => "N"
+        }));
     }
 
     private static bool TryResolveSpot(string id, out Spot resolvedSpot, out string backingSpotId)
@@ -470,4 +738,7 @@ else
         Verdict.NoGo => "status-nogo",
         _ => "status-missing"
     };
+
+    private sealed record PrecipBar(double X, double Y, double W, double H);
+    private sealed record AxisTick(double X, string Label);
 }

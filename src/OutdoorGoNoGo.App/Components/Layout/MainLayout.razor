@@ -3,12 +3,29 @@
 <div class="shell">
     <header class="topbar">
         <div class="container topbar-inner">
-            <a class="brand" href="/">아웃도어 출발판정</a>
+            <a class="brand" href="/">
+                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+                </svg>
+                <span>아웃도어 출발판정</span>
+            </a>
+
             <nav class="topnav" aria-label="주 메뉴">
                 <a href="/?activity=fishing">낚시</a>
                 <a href="/?activity=camping">캠핑</a>
                 <a href="/?activity=hiking">등산</a>
                 <a href="/?activity=running">러닝</a>
+                <a class="nav-compare" href="/compare?activity=hiking">2곳 비교</a>
+                <button type="button" class="theme-toggle" data-theme-toggle aria-label="다크·라이트 테마 전환" title="필드 다크/라이트 모드 전환">
+                    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4" />
+                        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                    </svg>
+                    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                    </svg>
+                </button>
             </nav>
         </div>
     </header>
@@ -19,15 +36,15 @@
 
     <footer class="site-footer">
         <div class="container footer-inner">
-            <span>전국 60개 아웃도어 거점 통합 판정</span>
-            <span>현장 기상 변화에 유의하세요</span>
+            <span>전국 200개 포인트 · 60개 기상·해양·대기·산불 수집 격자</span>
+            <span>실시간 공공데이터 기반 · 출발 전 현장 기상 재확인 권장</span>
         </div>
     </footer>
 
     <aside class="ios-sheet" data-ios-a2hs hidden aria-label="홈 화면 추가 안내">
         <div class="ios-sheet-body">
-            <p class="ios-sheet-title">홈 화면에 추가해 바로 확인하세요</p>
-            <p class="ios-sheet-desc">Safari 하단 공유 버튼을 누른 뒤 "홈 화면에 추가"를 선택하면 앱처럼 열리고 알림을 받을 수 있습니다.</p>
+            <p class="ios-sheet-title">홈 화면에 추가해 앱처럼 열어보세요</p>
+            <p class="ios-sheet-desc">Safari 하단 공유 버튼 → "홈 화면에 추가"를 선택하면 바로 실행되고 전환 알림을 받을 수 있습니다.</p>
         </div>
         <button type="button" class="ios-sheet-close" data-ios-dismiss aria-label="안내 닫기">닫기</button>
     </aside>

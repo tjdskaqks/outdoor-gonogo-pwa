@@ -1,11 +1,319 @@
 (() => {
   const A2HS_KEY = 'outdoor_ios_a2hs_dismissed';
   const KAKAO_KEY = 'outdoor_kakao_modal_dismissed';
+  const THEME_KEY = 'outdoor_theme';
+  const FAV_KEY = 'outdoor_favorites_v1';
+
+  let leafletMap = null;
+  let leafletTileLayer = null;
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     });
+  }
+
+  function isDarkMode() {
+    return document.documentElement.getAttribute('data-theme') === 'dark';
+  }
+
+  function applyTheme(mode) {
+    if (mode === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    window.localStorage.setItem(THEME_KEY, mode);
+    updateMapTiles();
+  }
+
+  function updateMapTiles() {
+    if (!leafletMap || !window.L) return;
+    const url = isDarkMode()
+      ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+      : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+    if (leafletTileLayer) {
+      leafletMap.removeLayer(leafletTileLayer);
+    }
+    leafletTileLayer = window.L.tileLayer(url, {
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      maxZoom: 18
+    }).addTo(leafletMap);
+  }
+
+  async function initMapIfPresent() {
+    const mapEl = document.querySelector('[data-outdoor-map]');
+    if (!mapEl) return;
+    if (!window.L) {
+      window.setTimeout(initMapIfPresent, 200);
+      return;
+    }
+
+    const activity = mapEl.getAttribute('data-activity') || 'hiking';
+    if (mapEl.dataset.initialized === activity && leafletMap) {
+      return;
+    }
+
+    if (leafletMap) {
+      leafletMap.remove();
+      leafletMap = null;
+      leafletTileLayer = null;
+    }
+
+    mapEl.innerHTML = '';
+    mapEl.dataset.initialized = activity;
+
+    leafletMap = window.L.map(mapEl, { zoomControl: true, scrollWheelZoom: false }).setView([36.35, 127.85], 7);
+    updateMapTiles();
+
+    try {
+      const resp = await fetch(`/api/map/points?activity=${encodeURIComponent(activity)}`);
+      if (!resp.ok) return;
+      const points = await resp.json();
+
+      const colorByVerdict = {
+        go: '#059669',
+        caution: '#D97706',
+        nogo: '#DC2626',
+        missing: '#64748B'
+      };
+      const labelByVerdict = {
+        go: 'GO',
+        caution: 'CAUTION',
+        nogo: 'NO-GO',
+        missing: '대기'
+      };
+
+      for (const pt of points) {
+        const fill = colorByVerdict[pt.verdict] || '#64748B';
+        const marker = window.L.circleMarker([pt.lat, pt.lon], {
+          radius: 7,
+          fillColor: fill,
+          color: '#FFFFFF',
+          weight: 2,
+          opacity: 1,
+          fillOpacity: 0.92
+        }).addTo(leafletMap);
+
+        const windText = pt.windMs != null ? `바람 ${pt.windMs.toFixed(1)}m/s` : '바람 -';
+        const tempText = pt.tempC != null ? `기온 ${pt.tempC.toFixed(1)}℃` : '기온 -';
+        const extraText = activity === 'fishing' && pt.waveM != null
+          ? `파고 ${pt.waveM.toFixed(2)}m`
+          : (pt.pm25 != null ? `PM2.5 ${Math.round(pt.pm25)}` : '');
+
+        const popupHtml = `
+          <div class="map-popup-title">${escapeHtml(pt.name)}</div>
+          <div class="map-popup-meta">${escapeHtml(pt.sidoName)} · ${labelByVerdict[pt.verdict] || '대기'} · ${windText} · ${tempText}${extraText ? ' · ' + extraText : ''}</div>
+          <a class="map-popup-link" href="/v/${encodeURIComponent(pt.id)}/${encodeURIComponent(activity)}/now">상세 48시간 타임라인 보기 →</a>
+        `;
+        marker.bindPopup(popupHtml);
+      }
+    } catch {
+      // Keep base map usable even if fetch fails
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function loadFavorites() {
+    try {
+      const raw = window.localStorage.getItem(FAV_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveFavorites(list) {
+    try {
+      window.localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, 12)));
+    } catch {
+      // ignore storage quota
+    }
+  }
+
+  function syncFavoritesUi() {
+    const favs = loadFavorites();
+    const favIds = new Set(favs.map((f) => f.id));
+
+    document.querySelectorAll('[data-fav-toggle]').forEach((btn) => {
+      const id = btn.getAttribute('data-poi-id');
+      btn.setAttribute('aria-pressed', favIds.has(id) ? 'true' : 'false');
+    });
+
+    const section = document.querySelector('[data-favorites-section]');
+    const listEl = document.querySelector('[data-favorites-list]');
+    if (!section || !listEl) return;
+
+    if (favs.length === 0) {
+      section.hidden = true;
+      listEl.innerHTML = '';
+      return;
+    }
+
+    const activity = listEl.getAttribute('data-activity') || 'hiking';
+    section.hidden = false;
+    listEl.innerHTML = favs.map((f) => `
+      <a class="btn-outline" style="justify-content:space-between" href="/v/${encodeURIComponent(f.id)}/${encodeURIComponent(activity)}/now">
+        <span>${escapeHtml(f.name)}</span>
+        <span style="font-size:0.8125rem;color:var(--text-muted)">${escapeHtml(f.sido || '')}</span>
+      </a>
+    `).join('');
+  }
+
+  async function generateAndShareReportCard(btn) {
+    const spot = btn.getAttribute('data-card-spot') || '아웃도어 포인트';
+    const region = btn.getAttribute('data-card-region') || '';
+    const activity = btn.getAttribute('data-card-activity') || '';
+    const timeLabel = btn.getAttribute('data-card-time') || '';
+    const verdict = btn.getAttribute('data-card-verdict') || 'GO';
+    const summary = btn.getAttribute('data-card-summary') || '';
+    const golden = btn.getAttribute('data-card-golden') || '';
+    const wind = btn.getAttribute('data-card-wind') || '-';
+    const temp = btn.getAttribute('data-card-temp') || '-';
+    const thirdLabel = btn.getAttribute('data-card-third-label') || 'PM2.5';
+    const thirdVal = btn.getAttribute('data-card-third-val') || '-';
+    const tip = btn.getAttribute('data-card-tip') || '';
+    const timelineCodes = (btn.getAttribute('data-card-timeline') || '').split(',').filter(Boolean);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1350;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const palette = verdict === 'GO'
+      ? { bg: '#064E3B', card: '#065F46', accent: '#34D399', pill: '#10B981' }
+      : verdict === 'CAUTION'
+        ? { bg: '#78350F', card: '#92400E', accent: '#FBBF24', pill: '#F59E0B' }
+        : { bg: '#7F1D1D', card: '#991B1B', accent: '#F87171', pill: '#EF4444' };
+
+    // Background
+    ctx.fillStyle = '#07131E';
+    ctx.fillRect(0, 0, 1080, 1350);
+
+    // Top verdict banner
+    ctx.fillStyle = palette.bg;
+    roundRect(ctx, 56, 56, 968, 520, 32);
+    ctx.fill();
+
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '700 32px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText(`아웃도어 출발판정  ·  ${activity}  ·  ${timeLabel} 출발`, 104, 134);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 54px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText(spot, 104, 212);
+
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = '600 30px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText(region, 104, 260);
+
+    ctx.fillStyle = palette.accent;
+    ctx.font = '900 168px Pretendard, "Segoe UI", sans-serif';
+    ctx.fillText(verdict, 100, 445);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 36px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText(summary, 104, 522);
+
+    // Metrics strip
+    ctx.fillStyle = '#0F2030';
+    roundRect(ctx, 56, 610, 968, 220, 28);
+    ctx.fill();
+
+    const cols = [
+      { label: '풍속', value: wind },
+      { label: '기온', value: temp },
+      { label: thirdLabel, value: thirdVal }
+    ];
+    cols.forEach((c, idx) => {
+      const cx = 104 + idx * 310;
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '600 28px Pretendard, "Malgun Gothic", sans-serif';
+      ctx.fillText(c.label, cx, 682);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 52px Pretendard, "Segoe UI", sans-serif';
+      ctx.fillText(c.value, cx, 762);
+    });
+
+    // 24h mini timeline strip
+    ctx.fillStyle = '#0F2030';
+    roundRect(ctx, 56, 864, 968, 210, 28);
+    ctx.fill();
+
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = '700 30px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText(golden || '향후 24시간 출발 판정 추이', 104, 932);
+
+    if (timelineCodes.length > 0) {
+      const gap = 8;
+      const totalW = 872;
+      const cellW = (totalW - gap * (timelineCodes.length - 1)) / timelineCodes.length;
+      timelineCodes.forEach((code, idx) => {
+        ctx.fillStyle = code === 'G' ? '#10B981' : code === 'C' ? '#F59E0B' : '#EF4444';
+        roundRect(ctx, 104 + idx * (cellW + gap), 972, cellW, 56, 6);
+        ctx.fill();
+      });
+    }
+
+    // Briefing tip box
+    ctx.fillStyle = '#132A40';
+    roundRect(ctx, 56, 1108, 968, 178, 28);
+    ctx.fill();
+
+    ctx.fillStyle = '#38BDF8';
+    ctx.font = '700 28px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText('현장 브리핑 & 장비 가이드', 104, 1168);
+
+    ctx.fillStyle = '#F1F5F9';
+    ctx.font = '600 30px Pretendard, "Malgun Gothic", sans-serif';
+    ctx.fillText((tip || '출발 전 현장 기상 변화를 확인하세요.').slice(0, 38), 104, 1226);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return;
+
+    const file = new File([blob], `outdoor-report-${verdict.toLowerCase()}.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          title: `[${verdict}] ${spot} ${activity}`,
+          text: `${summary} ${golden}`.trim(),
+          files: [file]
+        });
+        setStatus('[data-share-status]', '리포트 카드를 공유했습니다.');
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+
+    const dlUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = `outdoor-${spot}-${verdict.toLowerCase()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(dlUrl), 3000);
+    setStatus('[data-share-status]', '단톡방 공유용 리포트 카드(PNG)를 저장했습니다.');
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
   }
 
   function urlBase64ToUint8Array(base64String) {
@@ -74,7 +382,55 @@
     }
   }
 
+  function bootPage() {
+    showOnboardingIfNeeded();
+    syncFavoritesUi();
+    initMapIfPresent();
+  }
+
+  document.addEventListener('pointerover', (event) => {
+    const cell = event.target.closest('[data-timeline-cell]');
+    if (cell) {
+      setStatus('[data-timeline-readout]', cell.getAttribute('data-detail') || '');
+    }
+  });
+
   document.addEventListener('click', async (event) => {
+    const themeBtn = event.target.closest('[data-theme-toggle]');
+    if (themeBtn) {
+      applyTheme(isDarkMode() ? 'light' : 'dark');
+      return;
+    }
+
+    const cell = event.target.closest('[data-timeline-cell]');
+    if (cell) {
+      setStatus('[data-timeline-readout]', cell.getAttribute('data-detail') || '');
+      return;
+    }
+
+    const favBtn = event.target.closest('[data-fav-toggle]');
+    if (favBtn) {
+      event.preventDefault();
+      const id = favBtn.getAttribute('data-poi-id');
+      const name = favBtn.getAttribute('data-poi-name') || id;
+      const sido = favBtn.getAttribute('data-poi-sido') || '';
+      if (!id) return;
+
+      const favs = loadFavorites();
+      const exists = favs.some((f) => f.id === id);
+      const next = exists ? favs.filter((f) => f.id !== id) : [{ id, name, sido }, ...favs];
+      saveFavorites(next);
+      syncFavoritesUi();
+      return;
+    }
+
+    const cardBtn = event.target.closest('[data-share-card]');
+    if (cardBtn) {
+      event.preventDefault();
+      await generateAndShareReportCard(cardBtn);
+      return;
+    }
+
     const geoBtn = event.target.closest('[data-geo-locate]');
     if (geoBtn) {
       event.preventDefault();
@@ -83,7 +439,7 @@
         return;
       }
       const activity = geoBtn.getAttribute('data-activity') || 'hiking';
-      setStatus('[data-geo-status]', '현재 위치에서 가장 가까운 거점을 찾는 중입니다.');
+      setStatus('[data-geo-status]', '현재 위치에서 가장 가까운 포인트를 찾는 중입니다.');
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           const lat = pos.coords.latitude.toFixed(5);
@@ -91,7 +447,7 @@
           window.location.assign(`/?lat=${lat}&lon=${lon}&activity=${encodeURIComponent(activity)}`);
         },
         () => {
-          setStatus('[data-geo-status]', '위치 권한이 거부되어 아래 목록에서 거점을 선택해 주세요.');
+          setStatus('[data-geo-status]', '위치 권한이 거부되어 지도 또는 목록에서 선택해 주세요.');
         },
         { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
       );
@@ -108,7 +464,7 @@
       if (navigator.share) {
         try {
           await navigator.share({ title, text, url });
-          setStatus('[data-share-status]', '공유를 완료했습니다.');
+          setStatus('[data-share-status]', '링크를 공유했습니다.');
           return;
         } catch (err) {
           if (err && err.name === 'AbortError') return;
@@ -140,7 +496,7 @@
         const keyResp = await fetch('/api/push/vapid-public-key');
         const keyData = await keyResp.json();
         if (!keyData.enabled || !keyData.publicKey) {
-          setStatus('[data-push-status]', '서버에 VAPID 키가 아직 설정되지 않았습니다.');
+          setStatus('[data-push-status]', '서버에 VAPID 키가 준비되지 않았습니다.');
           return;
         }
 
@@ -203,8 +559,19 @@
   });
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', showOnboardingIfNeeded);
+    document.addEventListener('DOMContentLoaded', bootPage);
   } else {
-    showOnboardingIfNeeded();
+    bootPage();
+  }
+
+  // Re-run after Blazor Static SSR enhanced navigation
+  if (window.Blazor && typeof window.Blazor.addEventListener === 'function') {
+    window.Blazor.addEventListener('enhancedload', bootPage);
+  } else {
+    window.addEventListener('load', () => {
+      if (window.Blazor && typeof window.Blazor.addEventListener === 'function') {
+        window.Blazor.addEventListener('enhancedload', bootPage);
+      }
+    });
   }
 })();

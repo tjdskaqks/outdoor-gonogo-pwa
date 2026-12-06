@@ -1,0 +1,239 @@
+@page "/compare"
+@inject NavigationManager Nav
+@inject SqliteSnapshotStore Store
+@inject TimeProvider Clock
+
+<PageTitle>2곳 나란히 비교 | 아웃도어 출발판정</PageTitle>
+
+<div class="container">
+    <section class="compare-header">
+        <h1 class="page-title">어디로 갈지 2곳 나란히 비교</h1>
+        <p class="page-subtitle">두 포인트의 판정, 최적 출발 골든타임, 풍속·파고·기온·미세먼지를 한 화면에서 비교합니다.</p>
+
+        <form method="get" action="/compare" class="compare-form">
+            <label class="field">
+                <span>활동</span>
+                <select name="activity" class="select-input">
+                    @foreach (var item in Labels.AllActivities)
+                    {
+                        var slug = Labels.ToActivitySlug(item);
+                        <option value="@slug" selected="@(item == _activity)">@Labels.ToActivityLabelKo(item)</option>
+                    }
+                </select>
+            </label>
+
+            <label class="field">
+                <span>출발 시간대</span>
+                <select name="slot" class="select-input">
+                    @foreach (var opt in _slotOptions)
+                    {
+                        <option value="@opt.Slug" selected="@(opt.Slug == _slot)">@opt.LabelKo</option>
+                    }
+                </select>
+            </label>
+
+            <label class="field field-wide">
+                <span>포인트 A</span>
+                <select name="a" class="select-input">
+                    @foreach (var poi in PoiCatalog.All)
+                    {
+                        <option value="@poi.Id" selected="@string.Equals(poi.Id, _left?.Poi.Id, StringComparison.OrdinalIgnoreCase)">@poi.SidoName · @poi.Name</option>
+                    }
+                </select>
+            </label>
+
+            <label class="field field-wide">
+                <span>포인트 B</span>
+                <select name="b" class="select-input">
+                    @foreach (var poi in PoiCatalog.All)
+                    {
+                        <option value="@poi.Id" selected="@string.Equals(poi.Id, _right?.Poi.Id, StringComparison.OrdinalIgnoreCase)">@poi.SidoName · @poi.Name</option>
+                    }
+                </select>
+            </label>
+
+            <button type="submit" class="btn-primary">비교하기</button>
+        </form>
+    </section>
+
+    @if (_left is not null && _right is not null)
+    {
+        <section class="compare-grid" aria-label="비교 결과">
+            @RenderCompareCard(_left, _winnerSide == "A")
+            @RenderCompareCard(_right, _winnerSide == "B")
+        </section>
+
+        <div class="compare-footer">
+            <button type="button"
+                    class="btn-primary"
+                    data-share
+                    data-share-title="@($"{_left.Poi.Name} vs {_right.Poi.Name} ({Labels.ToActivityLabelKo(_activity)})")"
+                    data-share-text="@($"{_left.Poi.Name}({FormatVerdict(_left.Report)}) vs {_right.Poi.Name}({FormatVerdict(_right.Report)}) 비교 결과")"
+                    data-share-url="@Nav.Uri">
+                비교 링크 단톡방 공유
+            </button>
+            <a class="btn-outline" href="@($"/?activity={_activitySlug}")">전체 목록으로 돌아가기</a>
+            <span class="share-status" data-share-status aria-live="polite"></span>
+        </div>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "a")]
+    public string? LeftId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "b")]
+    public string? RightId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "activity")]
+    public string? ActivityQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "slot")]
+    public string? SlotQuery { get; set; }
+
+    private Activity _activity = Activity.Hiking;
+    private string _activitySlug = "hiking";
+    private string _slot = "tomorrow09";
+    private IReadOnlyList<DepartureSlotOption> _slotOptions = [];
+    private CompareSide? _left;
+    private CompareSide? _right;
+    private string? _winnerSide;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Labels.TryParseActivity(ActivityQuery, out var parsed))
+        {
+            _activity = parsed;
+        }
+
+        _activitySlug = Labels.ToActivitySlug(_activity);
+        var nowUtc = Clock.GetUtcNow();
+        _slotOptions = DepartureSlot.GetOptions(nowUtc);
+        _slot = DepartureSlot.NormalizeSlug(string.IsNullOrWhiteSpace(SlotQuery) ? "tomorrow09" : SlotQuery, nowUtc);
+        var departureKst = DepartureSlot.ResolveKst(_slot, nowUtc);
+
+        var (defaultA, defaultB) = _activity switch
+        {
+            Activity.Fishing => ("fish-busan-gijang-daebyeon", "busan-haeundae"),
+            Activity.Camping => ("gyeonggi-jaraseom", "gangwon-hongcheon"),
+            Activity.Running => ("seoul-yeouido", "run-seoul-banpo"),
+            _ => ("seoul-bukhansan", "seoul-gwanaksan")
+        };
+
+        var idA = !string.IsNullOrWhiteSpace(LeftId) && PoiCatalog.ById.ContainsKey(LeftId) ? LeftId : defaultA;
+        var idB = !string.IsNullOrWhiteSpace(RightId) && PoiCatalog.ById.ContainsKey(RightId) ? RightId : defaultB;
+
+        _left = await EvaluateSideAsync(PoiCatalog.ById[idA], departureKst, nowUtc);
+        _right = await EvaluateSideAsync(PoiCatalog.ById[idB], departureKst, nowUtc);
+        _winnerSide = PickWinner(_left, _right);
+    }
+
+    private async Task<CompareSide> EvaluateSideAsync(PointOfInterest poi, DateTimeOffset departureKst, DateTimeOffset nowUtc)
+    {
+        var mappedSpot = SpotCatalog.ById[poi.SpotId];
+        var poiSpot = mappedSpot with { Id = poi.Id, Name = poi.Name, Lat = poi.Lat, Lon = poi.Lon, Terrain = poi.Terrain };
+
+        var depUtc = departureKst.UtcDateTime;
+        var depHourUtc = new DateTimeOffset(depUtc.Year, depUtc.Month, depUtc.Day, depUtc.Hour, 0, 0, TimeSpan.Zero);
+        var raw = await Store.GetAsync(mappedSpot.Id, depHourUtc);
+
+        ConditionSnapshot? snap = null;
+        VerdictReport? report = null;
+        if (raw is not null)
+        {
+            var (_, sunset) = SunCalc.GetSunTimesKst(poi.Lat, poi.Lon, DateOnly.FromDateTime(departureKst.Date));
+            snap = raw with { Sunset = sunset };
+            report = VerdictEngine.Evaluate(_activity, poiSpot, snap, departureKst, nowUtc);
+        }
+
+        var nowHourUtc = new DateTimeOffset(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, nowUtc.UtcDateTime.Day, nowUtc.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
+        var range = await Store.GetRangeAsync(mappedSpot.Id, nowHourUtc, nowHourUtc.AddHours(48));
+        var timeline = TimelineAnalyzer.Analyze(_activity, poiSpot, range, departureKst, nowUtc);
+
+        return new CompareSide(poi, snap, report, timeline);
+    }
+
+    private static string? PickWinner(CompareSide a, CompareSide b)
+    {
+        if (a.Report is null || b.Report is null) return null;
+        if (a.Report.Verdict < b.Report.Verdict) return "A";
+        if (b.Report.Verdict < a.Report.Verdict) return "B";
+
+        var aWin = a.Timeline.BestWindow?.DurationHours ?? 0;
+        var bWin = b.Timeline.BestWindow?.DurationHours ?? 0;
+        if (aWin > bWin) return "A";
+        if (bWin > aWin) return "B";
+
+        var aWind = a.Snapshot?.WindMs ?? 99;
+        var bWind = b.Snapshot?.WindMs ?? 99;
+        return aWind <= bWind ? "A" : "B";
+    }
+
+    private RenderFragment RenderCompareCard(CompareSide side, bool isWinner) => __builder =>
+    {
+        <article class="compare-card @(isWinner ? "is-winner" : "")">
+            <div class="card-top">
+                <div>
+                    <h2 class="card-title">@side.Poi.Name</h2>
+                    <span class="card-sub">@side.Poi.SidoName · @Labels.ToTerrainLabelKo(side.Poi.Terrain)</span>
+                </div>
+                @if (isWinner)
+                {
+                    <span class="status-cell status-go">더 유리함</span>
+                }
+            </div>
+
+            <div class="verdict-banner">
+                @if (side.Report is not null)
+                {
+                    <span class="verdict-big @GetVerdictColorClass(side.Report.Verdict)">@Labels.ToVerdictDisplay(side.Report.Verdict)</span>
+                    <span class="verdict-note">@Labels.ToVerdictSummaryKo(side.Report.Verdict)</span>
+                }
+                else
+                {
+                    <span class="verdict-big">수집 중</span>
+                }
+            </div>
+
+            @if (side.Timeline.BestWindow is { } gw)
+            {
+                <div class="golden-chip num">@gw.SummaryKo</div>
+            }
+
+            <dl class="compare-metrics num">
+                <div><dt>풍속</dt><dd>@(side.Snapshot?.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</dd></div>
+                @if (_activity == Activity.Fishing && side.Poi.Terrain == Terrain.Coastal)
+                {
+                    <div><dt>파고</dt><dd>@(side.Snapshot?.WaveM?.ToString("0.00", CultureInfo.InvariantCulture) ?? "-")m</dd></div>
+                }
+                <div><dt>기온</dt><dd>@(side.Snapshot?.TempC?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")℃</dd></div>
+                <div><dt>강수량</dt><dd>@(side.Snapshot?.PrecipMmH?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")mm/h</dd></div>
+                <div><dt>PM2.5</dt><dd>@(side.Snapshot?.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")㎍/㎥</dd></div>
+                @if (_activity is Activity.Camping or Activity.Hiking)
+                {
+                    <div><dt>산불지수</dt><dd>@(side.Snapshot?.FireRiskIndex is { } f ? $"{f}점" : "-")</dd></div>
+                }
+                <div><dt>@side.Timeline.Briefing.PrimaryMetricLabel</dt><dd>@side.Timeline.Briefing.PrimaryMetricValue</dd></div>
+            </dl>
+
+            <a class="btn-outline card-cta" href="@($"/v/{side.Poi.Id}/{_activitySlug}/{_slot}")">상세 타임라인 보기</a>
+        </article>
+    };
+
+    private static string FormatVerdict(VerdictReport? report) =>
+        report is not null ? Labels.ToVerdictDisplay(report.Verdict) : "대기";
+
+    private static string GetVerdictColorClass(Verdict verdict) => verdict switch
+    {
+        Verdict.Go => "v-go",
+        Verdict.Caution => "v-caution",
+        Verdict.NoGo => "v-nogo",
+        _ => ""
+    };
+
+    private sealed record CompareSide(
+        PointOfInterest Poi,
+        ConditionSnapshot? Snapshot,
+        VerdictReport? Report,
+        TimelineSummary Timeline);
+}
