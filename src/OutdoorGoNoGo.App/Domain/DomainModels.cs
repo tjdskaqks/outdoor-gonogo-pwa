@@ -19,6 +19,7 @@ public enum Terrain
 public enum Freshness
 {
     Fresh,
+    Estimated,
     Stale,
     Missing,
 }
@@ -66,7 +67,8 @@ public sealed record ConditionSnapshot(
     int? FireRiskIndex,
     double? TempC,
     bool WeatherWarning,
-    DateTimeOffset? Sunset);
+    DateTimeOffset? Sunset,
+    bool IsEstimated = false);
 
 public sealed record LimitingFactor(
     Metric Metric,

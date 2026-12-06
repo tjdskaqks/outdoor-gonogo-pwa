@@ -80,8 +80,8 @@ public sealed class SimulatedConditionSource(TimeProvider timeProvider) : ICondi
         // Rare severe weather warning (~2%)
         var warning = windMs > 12.5 && precipMmH > 6.0;
 
-        // Approximate KST sunset by day of year and latitude
-        var sunset = ApproximateSunsetKst(targetKst, spot.Lat);
+        // Local astronomical sunset calculation (0 external API calls)
+        var (_, sunset) = SunCalc.GetSunTimesKst(spot.Lat, spot.Lon, DateOnly.FromDateTime(targetKst.Date));
 
         return new ConditionSnapshot(
             spot.Id,
@@ -95,17 +95,6 @@ public sealed class SimulatedConditionSource(TimeProvider timeProvider) : ICondi
             tempC,
             warning,
             sunset);
-    }
-
-    private static DateTimeOffset ApproximateSunsetKst(DateTimeOffset targetKst, double lat)
-    {
-        // Solstice curve: Dec 21 (~17:18 KST) to Jun 21 (~19:56 KST) at 37.5N
-        var angle = 2.0 * Math.PI * (targetKst.DayOfYear - 172) / 365.0;
-        var latFactor = 1.0 + (lat - 36.5) * 0.035;
-        var minutesAfterMidnight = 18.0 * 60.0 + 35.0 + 78.0 * latFactor * Math.Cos(angle);
-        var roundedMinutes = (int)Math.Round(minutesAfterMidnight);
-        var dateStart = new DateTimeOffset(targetKst.Year, targetKst.Month, targetKst.Day, 0, 0, 0, KstOffset);
-        return dateStart.AddMinutes(roundedMinutes);
     }
 
     private static uint ComputeSeed(string spotId, DateTimeOffset targetUtc)

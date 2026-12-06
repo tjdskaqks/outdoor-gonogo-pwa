@@ -13,11 +13,14 @@ public static class VerdictEngine
         Spot spot,
         ConditionSnapshot snapshot,
         DateTimeOffset departure,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        ThresholdOverride? customOverride = null)
     {
         var freshness = now - snapshot.FetchedAt > StaleThreshold
             ? Freshness.Stale
-            : Freshness.Fresh;
+            : snapshot.IsEstimated
+                ? Freshness.Estimated
+                : Freshness.Fresh;
 
         List<ScoredFactor> factors = [];
         List<Metric> missing = [];
@@ -29,25 +32,25 @@ public static class VerdictEngine
                 double.MaxValue));
         }
 
-        EvaluateCoreMetric(activity, Metric.Wind, snapshot.WindMs, "풍속", "m/s", factors, missing);
-        EvaluateCoreMetric(activity, Metric.Precip, snapshot.PrecipMmH, "강수량", "mm/h", factors, missing);
-        EvaluateCoreMetric(activity, Metric.Temperature, snapshot.TempC, "기온", "℃", factors, missing);
+        EvaluateCoreMetric(activity, Metric.Wind, snapshot.WindMs, "풍속", "m/s", customOverride, factors, missing);
+        EvaluateCoreMetric(activity, Metric.Precip, snapshot.PrecipMmH, "강수량", "mm/h", customOverride, factors, missing);
+        EvaluateCoreMetric(activity, Metric.Temperature, snapshot.TempC, "기온", "℃", customOverride, factors, missing);
 
-        EvaluatePm25(activity, snapshot.Pm25, factors, missing);
+        EvaluatePm25(activity, snapshot.Pm25, customOverride, factors, missing);
 
         if (activity == Activity.Fishing && spot.Terrain == Terrain.Coastal)
         {
-            EvaluateOptionalMetric(activity, Metric.Wave, snapshot.WaveM, "파고", "m", factors, missing);
+            EvaluateOptionalMetric(activity, Metric.Wave, snapshot.WaveM, "파고", "m", customOverride, factors, missing);
         }
 
         if (activity is Activity.Camping or Activity.Hiking)
         {
-            EvaluateOptionalMetric(activity, Metric.FireRisk, snapshot.FireRiskIndex, "산불위험지수", "점", factors, missing);
+            EvaluateOptionalMetric(activity, Metric.FireRisk, snapshot.FireRiskIndex, "산불위험지수", "점", customOverride, factors, missing);
         }
 
         if (activity == Activity.Hiking)
         {
-            EvaluateDaylight(snapshot.Sunset, departure, factors, missing);
+            EvaluateDaylight(snapshot.Sunset, departure, customOverride, factors, missing);
         }
 
         var verdict = Verdict.Go;
@@ -91,12 +94,54 @@ public static class VerdictEngine
         return new VerdictReport(verdict, topFactors, freshness, missing);
     }
 
+    public static Verdict EvaluateMetricLevel(
+        Activity activity,
+        Spot spot,
+        ConditionSnapshot snapshot,
+        DateTimeOffset departure,
+        Metric metric,
+        ThresholdOverride? customOverride = null)
+    {
+        List<ScoredFactor> factors = [];
+        List<Metric> missing = [];
+
+        switch (metric)
+        {
+            case Metric.Warning:
+                return snapshot.WeatherWarning ? Verdict.NoGo : Verdict.Go;
+            case Metric.Wind:
+                EvaluateCoreMetric(activity, Metric.Wind, snapshot.WindMs, "풍속", "m/s", customOverride, factors, missing);
+                break;
+            case Metric.Precip:
+                EvaluateCoreMetric(activity, Metric.Precip, snapshot.PrecipMmH, "강수량", "mm/h", customOverride, factors, missing);
+                break;
+            case Metric.Temperature:
+                EvaluateCoreMetric(activity, Metric.Temperature, snapshot.TempC, "기온", "℃", customOverride, factors, missing);
+                break;
+            case Metric.Pm25:
+                EvaluatePm25(activity, snapshot.Pm25, customOverride, factors, missing);
+                break;
+            case Metric.Wave when activity == Activity.Fishing && spot.Terrain == Terrain.Coastal:
+                EvaluateOptionalMetric(activity, Metric.Wave, snapshot.WaveM, "파고", "m", customOverride, factors, missing);
+                break;
+            case Metric.FireRisk when activity is Activity.Camping or Activity.Hiking:
+                EvaluateOptionalMetric(activity, Metric.FireRisk, snapshot.FireRiskIndex, "산불위험지수", "점", customOverride, factors, missing);
+                break;
+            case Metric.Daylight when activity == Activity.Hiking:
+                EvaluateDaylight(snapshot.Sunset, departure, customOverride, factors, missing);
+                break;
+        }
+
+        return factors.Count > 0 ? factors[0].Factor.Level : Verdict.Go;
+    }
+
     private static void EvaluateCoreMetric(
         Activity activity,
         Metric metric,
         double? value,
         string labelKo,
         string unit,
+        ThresholdOverride? customOverride,
         List<ScoredFactor> factors,
         List<Metric> missing)
     {
@@ -109,12 +154,13 @@ public static class VerdictEngine
             return;
         }
 
-        EvaluateBand(activity, metric, value.Value, labelKo, unit, factors);
+        EvaluateBand(activity, metric, value.Value, labelKo, unit, customOverride, factors);
     }
 
     private static void EvaluatePm25(
         Activity activity,
         double? value,
+        ThresholdOverride? customOverride,
         List<ScoredFactor> factors,
         List<Metric> missing)
     {
@@ -131,7 +177,7 @@ public static class VerdictEngine
             return;
         }
 
-        EvaluateBand(activity, Metric.Pm25, value.Value, "초미세먼지", "㎍/㎥", factors);
+        EvaluateBand(activity, Metric.Pm25, value.Value, "초미세먼지", "㎍/㎥", customOverride, factors);
     }
 
     private static void EvaluateOptionalMetric(
@@ -140,6 +186,7 @@ public static class VerdictEngine
         double? value,
         string labelKo,
         string unit,
+        ThresholdOverride? customOverride,
         List<ScoredFactor> factors,
         List<Metric> missing)
     {
@@ -149,12 +196,13 @@ public static class VerdictEngine
             return;
         }
 
-        EvaluateBand(activity, metric, value.Value, labelKo, unit, factors);
+        EvaluateBand(activity, metric, value.Value, labelKo, unit, customOverride, factors);
     }
 
     private static void EvaluateDaylight(
         DateTimeOffset? sunset,
         DateTimeOffset departure,
+        ThresholdOverride? customOverride,
         List<ScoredFactor> factors,
         List<Metric> missing)
     {
@@ -164,7 +212,12 @@ public static class VerdictEngine
             return;
         }
 
-        var band = Thresholds.Table[(Activity.Hiking, Metric.Daylight)];
+        var band = ThresholdPresets.ResolveBand(Activity.Hiking, Metric.Daylight, customOverride);
+        if (band is null)
+        {
+            return;
+        }
+
         var remainingHours = (sunset.Value - departure).TotalHours;
 
         if (band.NoGoLow is { } noGoLow && remainingHours < noGoLow)
@@ -197,9 +250,11 @@ public static class VerdictEngine
         double value,
         string labelKo,
         string unit,
+        ThresholdOverride? customOverride,
         List<ScoredFactor> factors)
     {
-        if (!Thresholds.Table.TryGetValue((activity, metric), out var band))
+        var band = ThresholdPresets.ResolveBand(activity, metric, customOverride);
+        if (band is null)
         {
             return;
         }

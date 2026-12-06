@@ -21,7 +21,7 @@ _Avoid_: Sport, Hobby, Mode
 _Avoid_: WeatherData, ForecastRecord
 
 **Freshness**:
-**ConditionSnapshot**의 최신성 상태(`Fresh`, `Stale`, `Missing`). 기준 시각 대비 3시간을 초과해 지연된 스냅샷은 `Stale`로 분류합니다.
+**ConditionSnapshot**의 최신성 상태(`Fresh`, `Estimated`, `Stale`, `Missing`). 일부 기관 장애로 직전 값 폴백·추정이 섞인 경우 `Estimated`, 기준 시각 대비 3시간을 초과해 지연된 스냅샷은 `Stale`로 분류합니다.
 _Avoid_: CacheState, Staleness
 
 **Verdict**:

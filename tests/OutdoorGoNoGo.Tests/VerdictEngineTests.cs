@@ -303,4 +303,66 @@ public sealed class VerdictEngineTests
         Assert.Equal(Metric.Wave, report.TopFactors[0].Metric);
         Assert.Equal(Metric.Wind, report.TopFactors[1].Metric);
     }
+
+    [Fact]
+    public void Preset_RooftopTent_TriggersNoGoAtWindOver7Ms()
+    {
+        var snapshot = CalmSnapshot(InlandSpot.Id, windMs: 7.1);
+
+        var defaultReport = VerdictEngine.Evaluate(Activity.Camping, InlandSpot, snapshot, BaseDeparture, BaseNow);
+        var presetReport = VerdictEngine.Evaluate(Activity.Camping, InlandSpot, snapshot, BaseDeparture, BaseNow, new ThresholdOverride(PresetId: "rooftop-tent"));
+
+        Assert.Equal(Verdict.Caution, defaultReport.Verdict);
+        Assert.Equal(Verdict.NoGo, presetReport.Verdict);
+    }
+
+    [Fact]
+    public void Preset_SeasickBoat_TriggersNoGoAtWaveOver1Point2M()
+    {
+        var snapshot = CalmSnapshot(CoastalSpot.Id, waveM: 1.25);
+
+        var defaultReport = VerdictEngine.Evaluate(Activity.Fishing, CoastalSpot, snapshot, BaseDeparture, BaseNow);
+        var presetReport = VerdictEngine.Evaluate(Activity.Fishing, CoastalSpot, snapshot, BaseDeparture, BaseNow, new ThresholdOverride(PresetId: "seasick-boat"));
+
+        Assert.Equal(Verdict.Caution, defaultReport.Verdict);
+        Assert.Equal(Verdict.NoGo, presetReport.Verdict);
+    }
+
+    [Fact]
+    public void CustomOverride_WindNoGo6Ms_OverridesDefaultAndAutoScalesCaution()
+    {
+        var custom = new ThresholdOverride(WindNoGoMs: 6.0);
+
+        var noGo = VerdictEngine.Evaluate(Activity.Camping, InlandSpot, CalmSnapshot(InlandSpot.Id, windMs: 6.1), BaseDeparture, BaseNow, custom);
+        var caution = VerdictEngine.Evaluate(Activity.Camping, InlandSpot, CalmSnapshot(InlandSpot.Id, windMs: 4.6), BaseDeparture, BaseNow, custom);
+        var go = VerdictEngine.Evaluate(Activity.Camping, InlandSpot, CalmSnapshot(InlandSpot.Id, windMs: 4.4), BaseDeparture, BaseNow, custom);
+
+        Assert.Equal(Verdict.NoGo, noGo.Verdict);
+        Assert.Equal(Verdict.Caution, caution.Verdict);
+        Assert.Equal(Verdict.Go, go.Verdict);
+    }
+
+    [Fact]
+    public void EstimatedSnapshot_SetsFreshnessEstimated_UnlessStaleTakesPrecedence()
+    {
+        var estimatedFresh = CalmSnapshot(UrbanSpot.Id) with { IsEstimated = true };
+        var reportEstimated = VerdictEngine.Evaluate(Activity.Running, UrbanSpot, estimatedFresh, BaseDeparture, BaseNow);
+        Assert.Equal(Freshness.Estimated, reportEstimated.Freshness);
+        Assert.Equal(Verdict.Go, reportEstimated.Verdict);
+
+        var estimatedStale = CalmSnapshot(UrbanSpot.Id, fetchedAt: BaseNow.AddHours(-4)) with { IsEstimated = true };
+        var reportStale = VerdictEngine.Evaluate(Activity.Running, UrbanSpot, estimatedStale, BaseDeparture, BaseNow);
+        Assert.Equal(Freshness.Stale, reportStale.Freshness);
+        Assert.Equal(Verdict.Caution, reportStale.Verdict);
+    }
+
+    [Fact]
+    public void EvaluateMetricLevel_ReflectsThirdExceedingMetricOutsideTopTwo()
+    {
+        // Wind, Wave, Precip all NoGo -> TopFactors only has top 2, but Precip metric level must still be NoGo
+        var snapshot = CalmSnapshot(CoastalSpot.Id, windMs: 15.0, waveM: 2.4, precipMmH: 12.0);
+        var level = VerdictEngine.EvaluateMetricLevel(Activity.Fishing, CoastalSpot, snapshot, BaseDeparture, Metric.Precip);
+
+        Assert.Equal(Verdict.NoGo, level);
+    }
 }

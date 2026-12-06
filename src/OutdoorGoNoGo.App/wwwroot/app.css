@@ -183,6 +183,12 @@ h1[tabindex="-1"]:focus {
   color: var(--text-muted);
 }
 
+.status-estimated {
+  background-color: #E0F2FE;
+  border-color: #7DD3FC;
+  color: #075985;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

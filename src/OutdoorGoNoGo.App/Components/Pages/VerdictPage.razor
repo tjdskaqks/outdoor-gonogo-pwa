@@ -41,7 +41,7 @@ else
             <div class="slot-tabs" role="navigation" aria-label="출발 시간대 선택">
                 @foreach (var option in _slotOptions)
                 {
-                    <a class="slot-tab" href="@($"/v/{_spot.Id}/{_activitySlug}/{option.Slug}")" aria-current="@(option.Slug == _normalizedSlot ? "page" : null)">
+                    <a class="slot-tab" href="@BuildSlotHref(option.Slug)" aria-current="@(option.Slug == _normalizedSlot ? "page" : null)">
                         @option.LabelKo
                     </a>
                 }
@@ -63,7 +63,17 @@ else
         {
             <section class="verdict-stage @GetStageClass(_report.Verdict)">
                 <div class="spot-heading">
-                    <span class="spot-title">@_spot.Name</span>
+                    <div class="spot-title-row">
+                        <span class="spot-title">@_spot.Name</span>
+                        @if (_report.Freshness == Freshness.Estimated)
+                        {
+                            <span class="status-cell status-estimated">추정</span>
+                        }
+                        else if (_report.Freshness == Freshness.Stale)
+                        {
+                            <span class="status-cell status-caution">지연</span>
+                        }
+                    </div>
                     <span class="spot-detail num">@_spot.SidoName · @Labels.ToTerrainLabelKo(_spot.Terrain) · @Labels.ToActivityLabelKo(_activity) · @_departureKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 출발</span>
                 </div>
 
@@ -83,12 +93,16 @@ else
                     </ul>
                 }
 
-                @if (_report.Freshness == Freshness.Stale || _report.MissingMetrics.Count > 0)
+                @if (_report.Freshness is Freshness.Stale or Freshness.Estimated || _report.MissingMetrics.Count > 0)
                 {
                     <div class="advisory-notes">
                         @if (_report.Freshness == Freshness.Stale)
                         {
                             <p class="advisory-line">수집 지연 안내: 마지막 갱신 후 3시간이 지났습니다(@_snapshot.FetchedAt.ToOffset(KstOffset).ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 기준).</p>
+                        }
+                        @if (_report.Freshness == Freshness.Estimated)
+                        {
+                            <p class="advisory-line">추정 안내: 일부 공공 기관 응답 지연으로 직전 관측 스냅샷 폴백 값이 반영되었습니다.</p>
                         }
                         @if (_report.MissingMetrics.Count > 0)
                         {
@@ -108,6 +122,47 @@ else
                     </button>
                     <span class="share-status" data-share-status aria-live="polite"></span>
                 </div>
+            </section>
+
+            <section class="preset-section" aria-label="장비 및 민감도 기준 설정">
+                <form method="get" action="@($"/v/{_spot.Id}/{_activitySlug}/{_normalizedSlot}")" class="preset-form">
+                    <div class="preset-row">
+                        <label for="preset-select" class="preset-label">판정 기준 프리셋</label>
+                        <select id="preset-select" name="preset" class="preset-select" onchange="this.form.submit()">
+                            @foreach (var preset in ThresholdPresets.All)
+                            {
+                                if (preset.TargetActivity is null || preset.TargetActivity == _activity)
+                                {
+                                    <option value="@preset.Id" selected="@string.Equals(_activePresetId, preset.Id, StringComparison.OrdinalIgnoreCase)">
+                                        @preset.LabelKo
+                                    </option>
+                                }
+                            }
+                        </select>
+                    </div>
+
+                    <details class="custom-override-box" open="@HasCustomNumericOverride">
+                        <summary class="custom-summary">내 장비·민감도 커스텀 한계값 직접 입력</summary>
+                        <div class="custom-inputs">
+                            <label class="field">
+                                <span>풍속 불가 (m/s)</span>
+                                <input type="number" step="0.5" min="1" max="30" name="windNoGo" value="@WindNoGo?.ToString(CultureInfo.InvariantCulture)" placeholder="예: 7" />
+                            </label>
+                            @if (_activity == Activity.Fishing && _spot.Terrain == Terrain.Coastal)
+                            {
+                                <label class="field">
+                                    <span>파고 불가 (m)</span>
+                                    <input type="number" step="0.1" min="0.3" max="5" name="waveNoGo" value="@WaveNoGo?.ToString(CultureInfo.InvariantCulture)" placeholder="예: 1.2" />
+                                </label>
+                            }
+                            <label class="field">
+                                <span>PM2.5 불가 (㎍/㎥)</span>
+                                <input type="number" step="5" min="10" max="200" name="pm25NoGo" value="@Pm25NoGo?.ToString(CultureInfo.InvariantCulture)" placeholder="예: 35" />
+                            </label>
+                            <button type="submit" class="btn-apply">적용</button>
+                        </div>
+                    </details>
+                </form>
             </section>
 
             <section class="metrics-section" aria-label="세부 환경 지표">
@@ -201,11 +256,25 @@ else
     [Parameter]
     public string Slot { get; set; } = "now";
 
+    [SupplyParameterFromQuery(Name = "preset")]
+    public string? Preset { get; set; }
+
+    [SupplyParameterFromQuery(Name = "windNoGo")]
+    public double? WindNoGo { get; set; }
+
+    [SupplyParameterFromQuery(Name = "waveNoGo")]
+    public double? WaveNoGo { get; set; }
+
+    [SupplyParameterFromQuery(Name = "pm25NoGo")]
+    public double? Pm25NoGo { get; set; }
+
     private bool _notFound;
     private Spot? _spot;
     private Activity _activity;
     private string _activitySlug = "hiking";
     private string _normalizedSlot = "now";
+    private string _activePresetId = "default";
+    private ThresholdOverride? _thresholdOverride;
     private DateTimeOffset _departureKst;
     private IReadOnlyList<DepartureSlotOption> _slotOptions = [];
     private ConditionSnapshot? _snapshot;
@@ -216,6 +285,8 @@ else
     private string _ogDescription = string.Empty;
     private string _ogImageUrl = string.Empty;
     private string _canonicalUrl = string.Empty;
+
+    private bool HasCustomNumericOverride => WindNoGo is not null || WaveNoGo is not null || Pm25NoGo is not null;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -235,6 +306,18 @@ else
         _activity = activity;
         _activitySlug = Labels.ToActivitySlug(activity);
 
+        _activePresetId = !string.IsNullOrWhiteSpace(Preset) && ThresholdPresets.ById.ContainsKey(Preset)
+            ? Preset
+            : "default";
+
+        _thresholdOverride = _activePresetId != "default" || HasCustomNumericOverride
+            ? new ThresholdOverride(
+                PresetId: _activePresetId,
+                WindNoGoMs: WindNoGo,
+                WaveNoGoM: WaveNoGo,
+                Pm25NoGo: Pm25NoGo)
+            : null;
+
         var nowUtc = Clock.GetUtcNow();
         _slotOptions = DepartureSlot.GetOptions(nowUtc);
         _normalizedSlot = DepartureSlot.NormalizeSlug(Slot, nowUtc);
@@ -245,7 +328,7 @@ else
 
         _snapshot = await Store.GetAsync(spot.Id, departureHourUtc);
         _report = _snapshot is not null
-            ? VerdictEngine.Evaluate(activity, spot, _snapshot, _departureKst, nowUtc)
+            ? VerdictEngine.Evaluate(activity, spot, _snapshot, _departureKst, nowUtc, _thresholdOverride)
             : null;
 
         var verdictSlug = _report is not null ? Labels.ToVerdictSlug(_report.Verdict) : "caution";
@@ -261,8 +344,37 @@ else
                 ? $"{Labels.ToVerdictSummaryKo(_report.Verdict)} ({_report.TopFactors[0].MessageKo})"
                 : $"{spot.Name} {actLabel}: {Labels.ToVerdictSummaryKo(_report.Verdict)}";
 
-        _canonicalUrl = $"{Nav.BaseUri}v/{spot.Id}/{_activitySlug}/{_normalizedSlot}";
+        _canonicalUrl = $"{Nav.BaseUri}v/{spot.Id}/{_activitySlug}/{_normalizedSlot}{BuildQueryString()}";
         _ogImageUrl = $"{Nav.BaseUri}og/{_activitySlug}-{verdictSlug}.png";
+    }
+
+    private string BuildSlotHref(string slotSlug) =>
+        $"/v/{_spot!.Id}/{_activitySlug}/{slotSlug}{BuildQueryString()}";
+
+    private string BuildQueryString()
+    {
+        List<string> parts = [];
+        if (_activePresetId != "default")
+        {
+            parts.Add($"preset={Uri.EscapeDataString(_activePresetId)}");
+        }
+
+        if (WindNoGo is { } w)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"windNoGo={w}"));
+        }
+
+        if (WaveNoGo is { } wv)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"waveNoGo={wv}"));
+        }
+
+        if (Pm25NoGo is { } pm)
+        {
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"pm25NoGo={pm}"));
+        }
+
+        return parts.Count > 0 ? "?" + string.Join("&", parts) : string.Empty;
     }
 
     private RenderFragment RenderMetricState(Metric metric, bool isMissing) => builder =>
@@ -276,8 +388,9 @@ else
             return;
         }
 
-        var factor = _report?.TopFactors.FirstOrDefault(f => f.Metric == metric);
-        var level = factor?.Level ?? Verdict.Go;
+        var level = _spot is not null && _snapshot is not null
+            ? VerdictEngine.EvaluateMetricLevel(_activity, _spot, _snapshot, _departureKst, metric, _thresholdOverride)
+            : Verdict.Go;
         var label = level switch
         {
             Verdict.NoGo => "불가",
