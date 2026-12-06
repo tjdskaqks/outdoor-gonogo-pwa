@@ -1,7 +1,14 @@
 using OutdoorGoNoGo.App.Components;
 using OutdoorGoNoGo.App.Data;
+using OutdoorGoNoGo.App.Domain;
+using OutdoorGoNoGo.App.Push;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.ConfigureHttpJsonOptions(static options =>
+{
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default);
+});
 
 builder.Services.AddRazorComponents();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -9,11 +16,20 @@ builder.Services.AddSingleton(TimeProvider.System);
 var dbPath = builder.Configuration["Storage:SqlitePath"]
     ?? Path.Combine(builder.Environment.ContentRootPath, "data", "outdoor.db");
 builder.Services.AddSingleton(_ => new SqliteSnapshotStore(dbPath));
+builder.Services.AddSingleton(_ => new SqlitePushSubscriptionStore(dbPath));
 
-// TODO(슬라이스 7): PublicApi:ServiceKey 존재 시 PublicApiConditionSource로 전환
+// TODO(슬라이스 7): PublicApi:ServiceKey 존재 시 CompositePublicApiConditionSource로 전환
 builder.Services.AddSingleton<IConditionSource, SimulatedConditionSource>();
 
+builder.Services.AddSingleton<PushNotificationQueue>();
+builder.Services.AddSingleton<VerdictTransitionDetector>();
+builder.Services.AddHttpClient<IWebPushClient, LibNetWebPushClient>(static client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+
 builder.Services.AddHostedService<SnapshotCollector>();
+builder.Services.AddHostedService<PushNotificationWorker>();
 
 var app = builder.Build();
 
@@ -22,6 +38,56 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
     app.UseHsts();
 }
+
+app.MapGet("/api/push/vapid-public-key", (IConfiguration config) =>
+{
+    var key = config["Vapid:PublicKey"] ?? string.Empty;
+    return Results.Ok(new VapidPublicKeyResponse(key, !string.IsNullOrWhiteSpace(key)));
+});
+
+app.MapPost("/api/push/subscribe", async (
+    PushSubscribeRequest req,
+    SqlitePushSubscriptionStore subStore,
+    SqliteSnapshotStore snapshotStore,
+    TimeProvider clock,
+    CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Endpoint)
+        || string.IsNullOrWhiteSpace(req.P256dh)
+        || string.IsNullOrWhiteSpace(req.Auth)
+        || !SpotCatalog.ById.TryGetValue(req.SpotId, out var spot)
+        || !Labels.TryParseActivity(req.Activity, out var activity))
+    {
+        return Results.BadRequest();
+    }
+
+    var nowUtc = clock.GetUtcNow();
+    var hourUtc = new DateTimeOffset(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, nowUtc.UtcDateTime.Day, nowUtc.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
+    var snapshot = await snapshotStore.GetAsync(spot.Id, hourUtc, ct);
+    Verdict? currentVerdict = snapshot is not null
+        ? VerdictEngine.Evaluate(activity, spot, snapshot, nowUtc.ToOffset(TimeSpan.FromHours(9)), nowUtc).Verdict
+        : null;
+
+    await subStore.SaveAsync(
+        new PushSubscriptionRecord(req.Endpoint, req.P256dh, req.Auth, spot.Id, activity, currentVerdict, nowUtc),
+        ct);
+
+    return Results.NoContent();
+});
+
+app.MapPost("/api/push/unsubscribe", async (
+    PushUnsubscribeRequest req,
+    SqlitePushSubscriptionStore subStore,
+    CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(req.Endpoint))
+    {
+        return Results.BadRequest();
+    }
+
+    await subStore.DeleteByEndpointAsync(req.Endpoint, ct);
+    return Results.NoContent();
+});
 
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.MapStaticAssets();

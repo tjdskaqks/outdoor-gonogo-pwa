@@ -1,5 +1,6 @@
 (() => {
   const A2HS_KEY = 'outdoor_ios_a2hs_dismissed';
+  const KAKAO_KEY = 'outdoor_kakao_modal_dismissed';
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -7,11 +8,55 @@
     });
   }
 
-  function showIosPromptIfNeeded() {
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const output = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; i += 1) {
+      output[i] = rawData.charCodeAt(i);
+    }
+    return output;
+  }
+
+  function bufferToBase64Url(buf) {
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i += 1) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function showOnboardingIfNeeded() {
+    const ua = window.navigator.userAgent;
+    const isKakao = /KAKAOTALK/i.test(ua);
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    const isAndroid = /Android/i.test(ua);
+
+    const kakaoModal = document.querySelector('[data-kakao-modal]');
+    if (kakaoModal && isKakao && window.localStorage.getItem(KAKAO_KEY) !== '1') {
+      const openLink = kakaoModal.querySelector('[data-kakao-external]');
+      if (openLink) {
+        const currentUrl = window.location.href;
+        if (isAndroid) {
+          const stripped = currentUrl.replace(/^https?:\/\//i, '');
+          const scheme = window.location.protocol.replace(':', '');
+          openLink.setAttribute('href', `intent://${stripped}#Intent;scheme=${scheme};package=com.android.chrome;end`);
+          openLink.textContent = '1단계: Chrome으로 외부 열기';
+        } else if (isIos) {
+          openLink.setAttribute('href', `kakaotalk://web/openExternal?url=${encodeURIComponent(currentUrl)}`);
+          openLink.textContent = '1단계: Safari로 외부 열기';
+        } else {
+          openLink.setAttribute('href', currentUrl);
+        }
+      }
+      kakaoModal.hidden = false;
+      return;
+    }
+
     const sheet = document.querySelector('[data-ios-a2hs]');
     if (!sheet) return;
-    const ua = window.navigator.userAgent;
-    const isIos = /iPhone|iPad|iPod/i.test(ua);
     const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|KAKAOTALK/i.test(ua);
     const isStandalone = window.navigator.standalone === true ||
       window.matchMedia('(display-mode: standalone)').matches;
@@ -83,17 +128,83 @@
       return;
     }
 
-    const dismissBtn = event.target.closest('[data-ios-dismiss]');
-    if (dismissBtn) {
+    const pushBtn = event.target.closest('[data-push-subscribe]');
+    if (pushBtn) {
+      event.preventDefault();
+      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        setStatus('[data-push-status]', '이 브라우저에서는 웹 푸시를 지원하지 않습니다. iOS는 홈 화면에 추가 후 실행해 주세요.');
+        return;
+      }
+
+      try {
+        const keyResp = await fetch('/api/push/vapid-public-key');
+        const keyData = await keyResp.json();
+        if (!keyData.enabled || !keyData.publicKey) {
+          setStatus('[data-push-status]', '서버에 VAPID 키가 아직 설정되지 않았습니다.');
+          return;
+        }
+
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          setStatus('[data-push-status]', '알림 권한이 허용되지 않았습니다.');
+          return;
+        }
+
+        const reg = await navigator.serviceWorker.ready;
+        const subscription = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+        });
+
+        const p256dh = subscription.getKey('p256dh');
+        const auth = subscription.getKey('auth');
+        if (!p256dh || !auth) {
+          setStatus('[data-push-status]', '푸시 암호화 키를 생성하지 못했습니다.');
+          return;
+        }
+
+        const resp = await fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: subscription.endpoint,
+            p256dh: bufferToBase64Url(p256dh),
+            auth: bufferToBase64Url(auth),
+            spotId: pushBtn.getAttribute('data-spot-id'),
+            activity: pushBtn.getAttribute('data-activity')
+          })
+        });
+
+        if (resp.ok) {
+          setStatus('[data-push-status]', 'GO / NO-GO 전환 알림이 등록되었습니다.');
+        } else {
+          setStatus('[data-push-status]', '알림 등록 요청에 실패했습니다.');
+        }
+      } catch {
+        setStatus('[data-push-status]', '알림 등록 중 오류가 발생했습니다.');
+      }
+      return;
+    }
+
+    const dismissIos = event.target.closest('[data-ios-dismiss]');
+    if (dismissIos) {
       const sheet = document.querySelector('[data-ios-a2hs]');
       if (sheet) sheet.hidden = true;
       window.localStorage.setItem(A2HS_KEY, '1');
+      return;
+    }
+
+    const dismissKakao = event.target.closest('[data-kakao-dismiss]');
+    if (dismissKakao) {
+      const modal = document.querySelector('[data-kakao-modal]');
+      if (modal) modal.hidden = true;
+      window.localStorage.setItem(KAKAO_KEY, '1');
     }
   });
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', showIosPromptIfNeeded);
+    document.addEventListener('DOMContentLoaded', showOnboardingIfNeeded);
   } else {
-    showIosPromptIfNeeded();
+    showOnboardingIfNeeded();
   }
 })();

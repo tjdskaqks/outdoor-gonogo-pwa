@@ -120,7 +120,15 @@ else
                             data-share-url="@_canonicalUrl">
                         단톡방에 판정 공유
                     </button>
+                    <button type="button"
+                            class="btn-secondary"
+                            data-push-subscribe
+                            data-spot-id="@_spot.Id"
+                            data-activity="@_activitySlug">
+                        전환 알림 받기
+                    </button>
                     <span class="share-status" data-share-status aria-live="polite"></span>
+                    <span class="share-status" data-push-status aria-live="polite"></span>
                 </div>
             </section>
 

@@ -1,5 +1,6 @@
 using System.Net;
 using OutdoorGoNoGo.App.Domain;
+using OutdoorGoNoGo.App.Push;
 
 namespace OutdoorGoNoGo.App.Data;
 
@@ -7,7 +8,8 @@ public sealed class SnapshotCollector(
     IConditionSource source,
     SqliteSnapshotStore store,
     TimeProvider timeProvider,
-    ILogger<SnapshotCollector> logger) : BackgroundService
+    ILogger<SnapshotCollector> logger,
+    VerdictTransitionDetector? transitionDetector = null) : BackgroundService
 {
     private const int ForecastHorizonHours = 48;
 
@@ -37,6 +39,10 @@ public sealed class SnapshotCollector(
             if (batch.Count > 0)
             {
                 await store.UpsertAsync(batch, ct);
+                if (transitionDetector is not null)
+                {
+                    await transitionDetector.DetectAndEnqueueAsync(ct);
+                }
             }
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.TooManyRequests or >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError)

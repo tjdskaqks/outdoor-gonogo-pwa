@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'outdoor-shell-v1';
-const PAGE_CACHE = 'outdoor-pages-v1';
+const SHELL_CACHE = 'outdoor-shell-v2';
+const PAGE_CACHE = 'outdoor-pages-v2';
 const SHELL_ASSETS = [
   '/',
   '/app.css',
@@ -40,7 +40,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network-first, fallback to last cached page
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -56,7 +55,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: cache-first
   if (
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/og/') ||
@@ -81,4 +79,52 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// TODO(슬라이스 6): Web Push 'push' 및 'notificationclick' 이벤트 핸들러 등록 예정
+// RFC 8291 AES128GCM Web Push 수신 및 알림 표시
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: '아웃도어 출발판정 알림',
+    body: '관심 거점의 출발 판정이 변경되었습니다.',
+    url: '/'
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || payload.title,
+        body: parsed.body || payload.body,
+        url: parsed.url || payload.url
+      };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: payload.url }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (client.url.includes(targetUrl) && 'focus' in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});

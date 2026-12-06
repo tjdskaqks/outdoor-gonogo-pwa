@@ -107,6 +107,21 @@
             }
         </div>
     </section>
+
+    <div class="kakao-backdrop" data-kakao-modal hidden role="dialog" aria-modal="true" aria-labelledby="kakao-modal-title">
+        <div class="kakao-modal">
+            <h2 id="kakao-modal-title" class="kakao-title">카카오톡 인앱 브라우저에서 열렸습니다</h2>
+            <p class="kakao-lead">위치 자동 매칭과 출발 가능 전환 알림(Web Push)을 쓰려면 외부 브라우저로 열어 홈 화면에 추가해 주세요.</p>
+            <ol class="kakao-steps">
+                <li><strong>1단계:</strong> 아래 버튼 또는 우측 하단 ⋯ 메뉴에서 Safari 또는 Chrome으로 엽니다.</li>
+                <li><strong>2단계:</strong> 외부 브라우저의 공유/메뉴에서 "홈 화면에 추가"를 눌러 앱으로 실행합니다.</li>
+            </ol>
+            <div class="kakao-actions">
+                <a class="btn-primary" href="/" data-kakao-external>외부 브라우저로 열기</a>
+                <button type="button" class="kakao-close" data-kakao-dismiss>그냥 웹으로 보기</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 @code {
