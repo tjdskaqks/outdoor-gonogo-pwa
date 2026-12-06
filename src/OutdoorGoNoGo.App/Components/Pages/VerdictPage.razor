@@ -298,7 +298,7 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        if (!SpotCatalog.ById.TryGetValue(SpotId, out var spot) || !Labels.TryParseActivity(ActivitySlug, out var activity))
+        if (!TryResolveSpot(SpotId, out var spot, out var backingSpotId) || !Labels.TryParseActivity(ActivitySlug, out var activity))
         {
             _notFound = true;
             if (HttpContext is not null)
@@ -334,7 +334,18 @@ else
         var depUtc = _departureKst.UtcDateTime;
         var departureHourUtc = new DateTimeOffset(depUtc.Year, depUtc.Month, depUtc.Day, depUtc.Hour, 0, 0, TimeSpan.Zero);
 
-        _snapshot = await Store.GetAsync(spot.Id, departureHourUtc);
+        var rawSnapshot = await Store.GetAsync(backingSpotId, departureHourUtc);
+        if (rawSnapshot is not null)
+        {
+            // 일몰 시각은 POI 자체의 정확한 위경도로 로컬 SunCalc 계산
+            var (_, sunset) = SunCalc.GetSunTimesKst(spot.Lat, spot.Lon, DateOnly.FromDateTime(_departureKst.Date));
+            _snapshot = rawSnapshot with { Sunset = sunset };
+        }
+        else
+        {
+            _snapshot = null;
+        }
+
         _report = _snapshot is not null
             ? VerdictEngine.Evaluate(activity, spot, _snapshot, _departureKst, nowUtc, _thresholdOverride)
             : null;
@@ -354,6 +365,35 @@ else
 
         _canonicalUrl = $"{Nav.BaseUri}v/{spot.Id}/{_activitySlug}/{_normalizedSlot}{BuildQueryString()}";
         _ogImageUrl = $"{Nav.BaseUri}og/{_activitySlug}-{verdictSlug}.png";
+    }
+
+    private static bool TryResolveSpot(string id, out Spot resolvedSpot, out string backingSpotId)
+    {
+        if (PoiCatalog.ById.TryGetValue(id, out var poi) && SpotCatalog.ById.TryGetValue(poi.SpotId, out var mapped))
+        {
+            resolvedSpot = mapped with
+            {
+                Id = poi.Id,
+                Name = poi.Name,
+                SidoName = poi.SidoName,
+                Lat = poi.Lat,
+                Lon = poi.Lon,
+                Terrain = poi.Terrain
+            };
+            backingSpotId = mapped.Id;
+            return true;
+        }
+
+        if (SpotCatalog.ById.TryGetValue(id, out var direct))
+        {
+            resolvedSpot = direct;
+            backingSpotId = direct.Id;
+            return true;
+        }
+
+        resolvedSpot = null!;
+        backingSpotId = string.Empty;
+        return false;
     }
 
     private string BuildSlotHref(string slotSlug) =>

@@ -77,10 +77,11 @@ app.MapPost("/api/push/subscribe", async (
     TimeProvider clock,
     CancellationToken ct) =>
 {
+    var backingSpotId = PoiCatalog.ById.TryGetValue(req.SpotId, out var poi) ? poi.SpotId : req.SpotId;
     if (string.IsNullOrWhiteSpace(req.Endpoint)
         || string.IsNullOrWhiteSpace(req.P256dh)
         || string.IsNullOrWhiteSpace(req.Auth)
-        || !SpotCatalog.ById.TryGetValue(req.SpotId, out var spot)
+        || !SpotCatalog.ById.TryGetValue(backingSpotId, out var spot)
         || !Labels.TryParseActivity(req.Activity, out var activity))
     {
         return Results.BadRequest();

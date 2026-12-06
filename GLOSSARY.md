@@ -5,8 +5,12 @@
 ## Language
 
 **Spot**:
-기상청 예보 격자, 최근접 대기측정소, 산불 권역, 그리고 해안 지점의 경우 해양 관측소가 매핑된 대표 아웃도어 거점.
+기상청 예보 격자, 최근접 대기측정소, 산불 권역, 그리고 해안 지점의 경우 해양 관측소가 매핑된 백엔드 수집 기준 거점.
 _Avoid_: Location, Area, Place
+
+**PointOfInterest**:
+사용자가 검색하고 선택하는 실제 낚시 포인트(방파제·갯바위·저수지), 캠핑장, 산, 러닝코스. 가장 가까운 **Spot**의 **ConditionSnapshot**을 공유하되 일출·일몰은 자체 위경도로 계산합니다.
+_Avoid_: Marker, Pin, Venue
 
 **Terrain**:
 **Spot**의 지형 분류(`Coastal`, `Inland`, `Mountain`, `Urban`). 어떤 지표가 **Verdict**에 적용되는지를 결정합니다.
