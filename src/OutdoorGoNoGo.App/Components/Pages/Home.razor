@@ -1,7 +1,190 @@
 ﻿@page "/"
+@inject NavigationManager Nav
+@inject SqliteSnapshotStore Store
+@inject TimeProvider Clock
 
-<PageTitle>Home</PageTitle>
+<PageTitle>아웃도어 출발판정</PageTitle>
 
-<h1>Hello, world!</h1>
+<HeadContent>
+    <meta name="description" content="낚시, 캠핑, 등산, 러닝 전국 60개 거점의 출발 가능 여부(Go / Caution / No-Go)를 한눈에 확인하세요." />
+    <meta property="og:title" content="아웃도어 출발판정" />
+    <meta property="og:description" content="낚시, 캠핑, 등산, 러닝 전국 60개 거점 출발 가능 여부 통합 판정" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="@($"{Nav.BaseUri}og/{_activitySlug}-go.png")" />
+</HeadContent>
 
-Welcome to your new app.
+<div class="container">
+    <section class="control-band">
+        <div class="headline-row">
+            <h1 class="page-title">@Labels.ToActivityLabelKo(_activity) 출발 가능 여부</h1>
+            <p class="page-subtitle">활동과 거점을 고르면 풍속, 파고, 강수, 초미세먼지, 산불, 일몰을 종합해 즉시 판정합니다.</p>
+        </div>
+
+        <div class="controls-grid">
+            <div class="segmented" role="navigation" aria-label="활동 선택">
+                @foreach (var item in Labels.AllActivities)
+                {
+                    var slug = Labels.ToActivitySlug(item);
+                    var href = string.IsNullOrWhiteSpace(Sido)
+                        ? $"/?activity={slug}"
+                        : $"/?activity={slug}&sido={Uri.EscapeDataString(Sido)}";
+                    <a href="@href" aria-current="@(item == _activity ? "page" : null)">
+                        @Labels.ToActivityLabelKo(item)
+                    </a>
+                }
+            </div>
+
+            <div class="action-bar">
+                <button type="button" class="btn-primary" data-geo-locate data-activity="@_activitySlug">
+                    내 위치로 가장 가까운 거점 보기
+                </button>
+
+                <form method="get" action="/" class="sido-form">
+                    <input type="hidden" name="activity" value="@_activitySlug" />
+                    <label for="sido-select" class="sr-only">지역 필터</label>
+                    <select id="sido-select" name="sido" class="sido-select" onchange="this.form.submit()">
+                        <option value="" selected="@string.IsNullOrWhiteSpace(Sido)">전국 60개 거점</option>
+                        @foreach (var region in SidoList)
+                        {
+                            <option value="@region" selected="@string.Equals(Sido, region, StringComparison.Ordinal)">@region</option>
+                        }
+                    </select>
+                </form>
+            </div>
+        </div>
+
+        <p class="geo-status" data-geo-status aria-live="polite"></p>
+    </section>
+
+    <section class="spot-section" aria-label="거점별 현재 판정 목록">
+        <div class="list-header">
+            <h2 class="section-heading">거점별 현재 판정</h2>
+            <span class="list-count num">@_rows.Count 개 거점 · @_nowKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) 기준</span>
+        </div>
+
+        <div class="spot-list">
+            @foreach (var row in _rows)
+            {
+                <a class="spot-row" href="@($"/v/{row.Spot.Id}/{_activitySlug}/now")">
+                    <div class="spot-main">
+                        <span class="spot-name">@row.Spot.Name</span>
+                        <span class="spot-meta">@row.Spot.SidoName · @Labels.ToTerrainLabelKo(row.Spot.Terrain)</span>
+                    </div>
+
+                    <div class="spot-metrics num">
+                        @if (row.Snapshot is not null)
+                        {
+                            <span>바람 @(row.Snapshot.WindMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m/s</span>
+                            <span>기온 @(row.Snapshot.TempC?.ToString("0.#", CultureInfo.InvariantCulture) ?? "-")℃</span>
+                            @if (_activity == Activity.Fishing && row.Spot.Terrain == Terrain.Coastal)
+                            {
+                                <span>파고 @(row.Snapshot.WaveM?.ToString("0.0", CultureInfo.InvariantCulture) ?? "-")m</span>
+                            }
+                            else
+                            {
+                                <span>PM2.5 @(row.Snapshot.Pm25?.ToString("0", CultureInfo.InvariantCulture) ?? "-")</span>
+                            }
+                        }
+                        else
+                        {
+                            <span>데이터 수집 중</span>
+                        }
+                    </div>
+
+                    <div class="spot-verdict">
+                        @if (row.Report is not null)
+                        {
+                            <span class="status-cell @GetStatusClass(row.Report.Verdict)">
+                                @Labels.ToVerdictDisplay(row.Report.Verdict)
+                            </span>
+                        }
+                        else
+                        {
+                            <span class="status-cell status-missing">대기</span>
+                        }
+                    </div>
+                </a>
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    private static readonly TimeSpan KstOffset = TimeSpan.FromHours(9);
+    private static readonly string[] SidoList =
+    [
+        "서울", "경기", "인천", "강원", "충북", "충남", "대전", "세종",
+        "전북", "전남", "광주", "경북", "대구", "경남", "울산", "부산", "제주"
+    ];
+
+    [SupplyParameterFromQuery(Name = "lat")]
+    public double? Lat { get; set; }
+
+    [SupplyParameterFromQuery(Name = "lon")]
+    public double? Lon { get; set; }
+
+    [SupplyParameterFromQuery(Name = "activity")]
+    public string? ActivityQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "sido")]
+    public string? Sido { get; set; }
+
+    private Activity _activity = Activity.Hiking;
+    private string _activitySlug = "hiking";
+    private DateTimeOffset _nowKst;
+    private List<SpotRow> _rows = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Labels.TryParseActivity(ActivityQuery, out var parsed))
+        {
+            _activity = parsed;
+        }
+
+        _activitySlug = Labels.ToActivitySlug(_activity);
+
+        if (Lat is { } lat && Lon is { } lon)
+        {
+            var nearest = SpotCatalog.Nearest(lat, lon);
+            Nav.NavigateTo($"/v/{nearest.Id}/{_activitySlug}/now", replace: true);
+            return;
+        }
+
+        var nowUtc = Clock.GetUtcNow();
+        _nowKst = nowUtc.ToOffset(KstOffset);
+        var currentHourUtc = new DateTimeOffset(
+            nowUtc.UtcDateTime.Year,
+            nowUtc.UtcDateTime.Month,
+            nowUtc.UtcDateTime.Day,
+            nowUtc.UtcDateTime.Hour,
+            0,
+            0,
+            TimeSpan.Zero);
+
+        var spots = string.IsNullOrWhiteSpace(Sido)
+            ? SpotCatalog.All
+            : SpotCatalog.All.Where(s => string.Equals(s.SidoName, Sido, StringComparison.Ordinal)).ToList();
+
+        List<SpotRow> rows = new(spots.Count);
+        foreach (var spot in spots)
+        {
+            var snapshot = await Store.GetAsync(spot.Id, currentHourUtc);
+            var report = snapshot is not null
+                ? VerdictEngine.Evaluate(_activity, spot, snapshot, _nowKst, nowUtc)
+                : null;
+            rows.Add(new SpotRow(spot, snapshot, report));
+        }
+
+        _rows = rows;
+    }
+
+    private static string GetStatusClass(Verdict verdict) => verdict switch
+    {
+        Verdict.Go => "status-go",
+        Verdict.Caution => "status-caution",
+        Verdict.NoGo => "status-nogo",
+        _ => "status-missing"
+    };
+
+    private sealed record SpotRow(Spot Spot, ConditionSnapshot? Snapshot, VerdictReport? Report);
+}

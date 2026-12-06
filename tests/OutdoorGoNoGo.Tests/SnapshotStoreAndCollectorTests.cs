@@ -105,7 +105,7 @@ public sealed class SnapshotStoreAndCollectorTests : IDisposable
     }
 
     [Fact]
-    public async Task SnapshotCollector_RunOnceAsync_Upserts37Hours_AndPreservesPreviousSnapshotOnFailure()
+    public async Task SnapshotCollector_RunOnceAsync_Upserts49Hours_AndPreservesPreviousSnapshotOnFailure()
     {
         var fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 5, 10, 0, 15, 0, TimeSpan.Zero));
         var store = new SqliteSnapshotStore(_dbPath);
@@ -117,11 +117,12 @@ public sealed class SnapshotStoreAndCollectorTests : IDisposable
         await collector.RunOnceAsync();
 
         var hour0 = new DateTimeOffset(2026, 5, 10, 0, 0, 0, TimeSpan.Zero);
-        var hour36 = hour0.AddHours(36);
+        var hour48 = hour0.AddHours(48);
         var first = await store.GetAsync("seoul-bukhansan", hour0);
-        var last = await store.GetAsync("seoul-bukhansan", hour36);
+        var last = await store.GetAsync("seoul-bukhansan", hour48);
         Assert.NotNull(first);
         Assert.NotNull(last);
+        Assert.Equal(hour48, last.TargetTime);
         Assert.Equal(3.5, first.WindMs);
 
         // Advance time by 4 hours and fail source (e.g., 429 Too Many Requests)

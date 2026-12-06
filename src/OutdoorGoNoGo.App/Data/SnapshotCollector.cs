@@ -9,7 +9,7 @@ public sealed class SnapshotCollector(
     TimeProvider timeProvider,
     ILogger<SnapshotCollector> logger) : BackgroundService
 {
-    private const int ForecastHorizonHours = 36;
+    private const int ForecastHorizonHours = 48;
 
     public static DateTimeOffset GetNextRunUtc(DateTimeOffset nowUtc)
     {

@@ -10,8 +10,7 @@ public sealed class SqliteSnapshotStore(string dbPath) : IDisposable
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
         DataSource = dbPath,
-        Mode = SqliteOpenMode.ReadWriteCreate,
-        Cache = SqliteCacheMode.Shared
+        Mode = SqliteOpenMode.ReadWriteCreate
     }.ToString();
 
     private readonly SemaphoreSlim _writeGate = new(1, 1);
