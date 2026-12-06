@@ -1,9 +1,7 @@
-const SHELL_CACHE = 'outdoor-shell-v2';
-const PAGE_CACHE = 'outdoor-pages-v2';
+const SHELL_CACHE = 'outdoor-shell-v3';
+const PAGE_CACHE = 'outdoor-pages-v3';
 const SHELL_ASSETS = [
   '/',
-  '/app.css',
-  '/js/app.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
@@ -55,11 +53,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (url.pathname.startsWith('/js/') || url.pathname.endsWith('.css')) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
   if (
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/og/') ||
-    url.pathname.startsWith('/js/') ||
-    url.pathname.endsWith('.css') ||
     url.pathname === '/manifest.webmanifest'
   ) {
     event.respondWith(
