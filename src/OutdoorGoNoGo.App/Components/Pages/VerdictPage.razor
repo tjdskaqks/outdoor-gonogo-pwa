@@ -687,7 +687,15 @@ else
 
             if (i == 0 || i == pts.Count - 1 || pt.TimeKst.Hour % 12 == 0)
             {
-                _axisTicks.Add(new AxisTick(x, pt.TimeKst.ToString("dd일 HH시", CultureInfo.InvariantCulture)));
+                var minGap = 76.0;
+                if (_axisTicks.Count == 0 || x - _axisTicks[^1].X >= minGap)
+                {
+                    _axisTicks.Add(new AxisTick(x, pt.TimeKst.ToString("dd일 HH시", CultureInfo.InvariantCulture)));
+                }
+                else if (i == pts.Count - 1 && _axisTicks.Count > 1)
+                {
+                    _axisTicks[^1] = new AxisTick(x, pt.TimeKst.ToString("dd일 HH시", CultureInfo.InvariantCulture));
+                }
             }
         }
 
