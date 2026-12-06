@@ -166,6 +166,50 @@ docker run -d --name outdoor --restart unless-stopped \
 
 ---
 
+## AI 에이전트 개발 워크플로우 (사용한 스킬 & MCP 가이드)
+
+이 프로젝트는 AI 코딩 에이전트(Antigravity)와 함께 **TDD → IDE 정적 검증 → 디자인 시스템 리디자인 → 브라우저 시각 QA** 루프로 구축했습니다. 동일한 개발 환경을 재현하려면 아래 스킬과 MCP 서버를 연결하세요.
+
+### 1. 사용한 스킬 (Skills)
+
+| 구분 | 스킬 | 역할 |
+|---|---|---|
+| **백엔드·테스트** | `tdd` | 도메인 판정 엔진(`VerdictEngine`, `SunCalc`, `LunarTide`, `TimelineAnalyzer`), SQLite WAL, 공공 API 4개 페처, Web Push를 테스트 우선(Red-Green-Refactor)으로 구현 (173개 테스트 통과) |
+| **도메인·ADR** | `domain-modeling` | [GLOSSARY.md](GLOSSARY.md) 용어 사전 및 [docs/adr/0001-blazor-static-ssr-single-process.md](docs/adr/0001-blazor-static-ssr-single-process.md) 아키텍처 결정 기록 작성 |
+| **디자인 시스템** | [`ui-ux-pro-max-skill`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | 아웃도어 텔레메트리 팔레트(Deep Marine `#0B253A` · Sky Blue `#0284C7` · Sun Amber `#F59E0B` · Field Dark `#07131E`), 타이포그래피, 48시간 차트 가이드 도출 |
+| **UI 구조·폴리싱** | [`impeccable`](https://github.com/pbakaus/impeccable) | 홈 스플릿 지도 워크스페이스, 상세 KPI 히어로·48h 커서 차트, 2곳 헤드투헤드 비교 레이아웃 개편 및 WCAG AA·모바일(390px) 가로 넘침 0px 폴리싱 |
+
+### 2. 사용한 MCP 서버 (MCP Servers)
+
+#### ① 개인 지식베이스 MCP — [`tjdskaqks/knowledge-mcp`](https://github.com/tjdskaqks/knowledge-mcp)
+- **역할**: 별도 API 비용 없는 로컬 `.NET 11 + SQLite FTS5(trigram) + sqlite-vec + ONNX` 하이브리드 검색 MCP 서버입니다. 이번 프로젝트에서 `.NET 11` 저메모리·직렬화 가드레일(`ADR-002`, `ADR-004`)을 조회하고, 신규 아키텍처 결정(`ADR-005`, `ADR-006`)을 `add_note`로 영구 축적하는 데 사용했습니다.
+- **사용 도구**: `search_tech_radar`, `get_architecture_note`, `get_item`, `add_note`
+- **설치 및 연결 방법**:
+  1. [tjdskaqks/knowledge-mcp Releases](https://github.com/tjdskaqks/knowledge-mcp/releases)에서 OS별 바이너리(`win-x64.zip` / `osx-arm64.tar.gz` / `linux-x64.tar.gz`)를 받아 `~/.knowledge-mcp`에 압축 해제합니다.
+  2. 초기 지식 DB를 생성합니다:
+     ```powershell
+     & "$env:USERPROFILE\.knowledge-mcp\KnowledgeMcp.exe" collect --db "$env:USERPROFILE\.knowledge-mcp\knowledge.sqlite"
+     ```
+  3. 사용 중인 AI 클라이언트(Antigravity / Gemini CLI / Claude Desktop 등)의 MCP 설정에 STDIO 서버로 등록합니다:
+     ```json
+     {
+       "mcpServers": {
+         "knowledge": {
+           "command": "C:/Users/<사용자명>/.knowledge-mcp/KnowledgeMcp.exe",
+           "args": ["serve", "--db", "C:/Users/<사용자명>/.knowledge-mcp/knowledge.sqlite"]
+         }
+       }
+     }
+     ```
+  *(자세한 ONNX 임베딩 모델 다운로드 및 macOS/Linux 설정은 [`tjdskaqks/knowledge-mcp`](https://github.com/tjdskaqks/knowledge-mcp) README를 참고하세요.)*
+
+#### ② IDE 정적 분석·빌드 검증 — `jetbrains-rider` MCP
+- **역할**: JetBrains Rider에서 `OutdoorGoNoGo.slnx`를 연 상태에서 코드 수정 직후마다 IDE 컴파일러 진단과 빌드를 즉시 검증합니다.
+- **사용 도구**: `get_file_problems`, `build_solution_start`, `build_solution_state`
+- **검증 루프**: Rider MCP(경고 0 · 오류 0 확인) → 로컬 CLI `dotnet build` & `dotnet test` → 내장 `browser` 에이전트 데스크톱(`1440×900`)·모바일(`390×844`) 시각 QA 순으로 매 단계를 마감했습니다.
+
+---
+
 ## 프로젝트 구조 및 설계 문서
 
 ```text
