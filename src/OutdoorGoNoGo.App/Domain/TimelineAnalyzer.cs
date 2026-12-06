@@ -117,9 +117,12 @@ public static class TimelineAnalyzer
         var startTime = points[bestStart].TimeKst;
         var endTime = points[bestStart + bestLen - 1].TimeKst.AddHours(1);
         var prefix = targetLevel == Verdict.Go ? "최적 출발 골든타임" : "상대적 양호 구간(주의)";
+        var endLabel = endTime.Date != startTime.Date
+            ? endTime.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture)
+            : endTime.ToString("HH:mm", CultureInfo.InvariantCulture);
         var summary = string.Create(
             CultureInfo.InvariantCulture,
-            $"{prefix}: {startTime:MM/dd HH:mm} ~ {endTime:HH:mm} ({bestLen}시간 연속)");
+            $"{prefix}: {startTime:MM/dd HH:mm} ~ {endLabel} ({bestLen}시간 연속)");
 
         return new GoldenWindow(startTime, endTime, bestLen, targetLevel, summary);
     }

@@ -18,7 +18,7 @@
         <div class="hero-top">
             <div>
                 <h1 class="page-title">@Labels.ToActivityLabelKo(_activity) 출발 가능 여부</h1>
-                <p class="page-subtitle">전국 @PoiCatalog.All.Count 개 포인트 실시간 기상·파고·미세먼지·산불 통합 판정 (@_nowKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) KST)</p>
+                <p class="page-subtitle">전국 @PoiCatalog.All.Count 개 중 @Labels.ToActivityLabelKo(_activity) @_totalEvaluatedCount 개 포인트 실시간 기상·파고·미세먼지·산불 통합 판정 (@_nowKst.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture) KST)</p>
             </div>
 
             <div class="summary-counters num" aria-label="전국 판정 요약">
@@ -275,6 +275,7 @@
     private Activity _activity = Activity.Hiking;
     private string _activitySlug = "hiking";
     private DateTimeOffset _nowKst;
+    private int _totalEvaluatedCount;
     private int _goCount;
     private int _cautionCount;
     private int _noGoCount;
@@ -333,6 +334,7 @@
             allEvaluated.Add(new PoiRow(poi, snapshot, report));
         }
 
+        _totalEvaluatedCount = allEvaluated.Count;
         _goCount = allEvaluated.Count(static r => r.Report?.Verdict == Verdict.Go);
         _cautionCount = allEvaluated.Count(static r => r.Report?.Verdict == Verdict.Caution);
         _noGoCount = allEvaluated.Count(static r => r.Report?.Verdict == Verdict.NoGo);

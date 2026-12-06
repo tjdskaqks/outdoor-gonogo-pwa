@@ -65,6 +65,26 @@ public sealed class OutdoorInsightsTests : IDisposable
     }
 
     [Fact]
+    public void TimelineAnalyzer_IncludesEndDateInGoldenWindowSummaryWhenSpanningMultipleDays()
+    {
+        var spot = SpotCatalog.ById["busan-haeundae"];
+        var nowUtc = new DateTimeOffset(2026, 12, 7, 11, 0, 0, TimeSpan.Zero); // 20:00 KST
+        var kst = TimeSpan.FromHours(9);
+
+        List<ConditionSnapshot> snaps = [];
+        for (var h = 0; h < 26; h++)
+        {
+            snaps.Add(new ConditionSnapshot(spot.Id, nowUtc.AddHours(h), nowUtc, 2.5, 0.4, 0.0, 12.0, 20, 10.0, false, nowUtc.AddHours(6)));
+        }
+
+        var result = TimelineAnalyzer.Analyze(Activity.Fishing, spot, snaps, nowUtc.ToOffset(kst), nowUtc);
+
+        Assert.NotNull(result.BestWindow);
+        Assert.Equal(26, result.BestWindow.DurationHours);
+        Assert.Contains("12/07 20:00 ~ 12/08 22:00 (26시간 연속)", result.BestWindow.SummaryKo, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TimelineAnalyzer_BuildsActivitySpecificBriefingsForCampingAndHikingAndFishing()
     {
         var kst = TimeSpan.FromHours(9);

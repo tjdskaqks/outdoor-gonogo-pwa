@@ -24,19 +24,12 @@
       document.documentElement.removeAttribute('data-theme');
     }
     window.localStorage.setItem(THEME_KEY, mode);
-    updateMapTiles();
   }
 
   function updateMapTiles() {
-    if (!leafletMap || !window.L) return;
-    const url = isDarkMode()
-      ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-      : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-    if (leafletTileLayer) {
-      leafletMap.removeLayer(leafletTileLayer);
-    }
-    leafletTileLayer = window.L.tileLayer(url, {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+    if (!leafletMap || !window.L || leafletTileLayer) return;
+    leafletTileLayer = window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 18
     }).addTo(leafletMap);
   }

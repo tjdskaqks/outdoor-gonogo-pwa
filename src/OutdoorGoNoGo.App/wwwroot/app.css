@@ -356,6 +356,25 @@ h1[tabindex="-1"]:focus {
   background-color: var(--bg-subtle);
 }
 
+[data-theme="dark"] .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+}
+
+[data-theme="dark"] .leaflet-control-zoom a {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+[data-theme="dark"] .leaflet-control-attribution {
+  background-color: rgba(15, 29, 44, 0.85);
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .leaflet-control-attribution a {
+  color: var(--accent);
+}
+
 .leaflet-popup-content-wrapper {
   background-color: var(--bg-surface);
   color: var(--text-primary);

@@ -75,10 +75,11 @@ app.MapGet("/api/map/points", async (
     var nowKst = nowUtc.ToOffset(TimeSpan.FromHours(9));
     var hourUtc = new DateTimeOffset(nowUtc.UtcDateTime.Year, nowUtc.UtcDateTime.Month, nowUtc.UtcDateTime.Day, nowUtc.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
 
+    var filteredPois = PoiCatalog.Search(null, act, null);
     Dictionary<string, ConditionSnapshot?> cache = new(StringComparer.OrdinalIgnoreCase);
-    List<MapPointDto> points = new(PoiCatalog.All.Count);
+    List<MapPointDto> points = new(filteredPois.Count);
 
-    foreach (var poi in PoiCatalog.All)
+    foreach (var poi in filteredPois)
     {
         if (!cache.TryGetValue(poi.SpotId, out var snap))
         {
