@@ -67,6 +67,10 @@ a {
   outline-offset: 2px;
 }
 
+h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .num {
   font-variant-numeric: tabular-nums;
 }
