@@ -6,9 +6,16 @@ namespace OutdoorGoNoGo.App.Data.PublicApi;
 
 /// <summary>
 /// 에어코리아 시도별 일괄 조회 페처 (17개 시도 x 24h = 408건/일, 일 500건 개발 한도 준수).
+/// 50분 배치 캐시로 48시간 슬롯 루프 중 중복 호출을 방지합니다.
 /// </summary>
-public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey)
+public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey, TimeProvider? timeProvider = null)
 {
+    private static readonly TimeSpan CacheWindow = TimeSpan.FromMinutes(50);
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly Lock _cacheLock = new();
+    private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
+    private IReadOnlyDictionary<string, double?>? _cachedBySpot;
+
     public static double? ParsePm25(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -31,6 +38,15 @@ public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey)
         IReadOnlyList<Spot> spots,
         CancellationToken ct = default)
     {
+        var now = _timeProvider.GetUtcNow();
+        using (_cacheLock.EnterScope())
+        {
+            if (_cachedBySpot is not null && now - _cachedAt < CacheWindow)
+            {
+                return new AgencyFetchResult<IReadOnlyDictionary<string, double?>>.Ok(_cachedBySpot);
+            }
+        }
+
         Dictionary<string, double?> byStation = new(StringComparer.OrdinalIgnoreCase);
 
         try
@@ -57,7 +73,13 @@ public sealed class AirKoreaFetcher(HttpClient httpClient, string serviceKey)
             Dictionary<string, double?> bySpot = new(spots.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var spot in spots)
             {
-                bySpot[spot.Id] = byStation.TryGetValue(spot.AirStation, out var pm25) ? pm25 : null;
+                bySpot[spot.Id] = byStation.GetValueOrDefault(spot.AirStation);
+            }
+
+            using (_cacheLock.EnterScope())
+            {
+                _cachedBySpot = bySpot;
+                _cachedAt = now;
             }
 
             return new AgencyFetchResult<IReadOnlyDictionary<string, double?>>.Ok(bySpot);

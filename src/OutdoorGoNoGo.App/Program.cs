@@ -21,6 +21,7 @@ var dbPath = builder.Configuration["Storage:SqlitePath"]
     ?? Path.Combine(builder.Environment.ContentRootPath, "data", "outdoor.db");
 builder.Services.AddSingleton(_ => new SqliteSnapshotStore(dbPath));
 builder.Services.AddSingleton(_ => new SqlitePushSubscriptionStore(dbPath));
+builder.Services.AddSingleton(sp => new SqliteVapidKeyStore(dbPath, sp.GetRequiredService<IConfiguration>()));
 
 var publicApiKey = builder.Configuration["PublicApi:ServiceKey"];
 if (string.IsNullOrWhiteSpace(publicApiKey))
@@ -29,15 +30,15 @@ if (string.IsNullOrWhiteSpace(publicApiKey))
 }
 else
 {
-    var khoaKey = builder.Configuration["PublicApi:KhoaServiceKey"] ?? publicApiKey;
+    var khoaKey = builder.Configuration["PublicApi:KhoaServiceKey"] ?? string.Empty;
     builder.Services.AddHttpClient("Kma", static c => c.Timeout = TimeSpan.FromSeconds(10));
     builder.Services.AddHttpClient("AirKorea", static c => c.Timeout = TimeSpan.FromSeconds(10));
     builder.Services.AddHttpClient("Khoa", static c => c.Timeout = TimeSpan.FromSeconds(10));
     builder.Services.AddHttpClient("Kfs", static c => c.Timeout = TimeSpan.FromSeconds(10));
 
-    builder.Services.AddSingleton(sp => new KmaForecastFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Kma"), publicApiKey));
-    builder.Services.AddSingleton(sp => new AirKoreaFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("AirKorea"), publicApiKey));
-    builder.Services.AddSingleton(sp => new KhoaOceanFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Khoa"), khoaKey));
+    builder.Services.AddSingleton(sp => new KmaForecastFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Kma"), publicApiKey, sp.GetRequiredService<TimeProvider>()));
+    builder.Services.AddSingleton(sp => new AirKoreaFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("AirKorea"), publicApiKey, sp.GetRequiredService<TimeProvider>()));
+    builder.Services.AddSingleton(sp => new KhoaOceanFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Khoa"), khoaKey, sp.GetRequiredService<TimeProvider>()));
     builder.Services.AddSingleton(sp => new KfsFireRiskFetcher(sp.GetRequiredService<IHttpClientFactory>().CreateClient("Kfs"), publicApiKey, sp.GetRequiredService<TimeProvider>()));
     builder.Services.AddSingleton<IConditionSource, CompositePublicApiConditionSource>();
 }
@@ -63,10 +64,10 @@ if (!app.Environment.IsDevelopment())
 app.MapGet("/health", (TimeProvider clock) =>
     Results.Ok(new HealthStatusResponse("ok", clock.GetUtcNow())));
 
-app.MapGet("/api/push/vapid-public-key", (IConfiguration config) =>
+app.MapGet("/api/push/vapid-public-key", async (SqliteVapidKeyStore vapidStore, CancellationToken ct) =>
 {
-    var key = config["Vapid:PublicKey"] ?? string.Empty;
-    return Results.Ok(new VapidPublicKeyResponse(key, !string.IsNullOrWhiteSpace(key)));
+    var keys = await vapidStore.GetOrCreateAsync(ct);
+    return Results.Ok(new VapidPublicKeyResponse(keys.PublicKey, true));
 });
 
 app.MapPost("/api/push/subscribe", async (

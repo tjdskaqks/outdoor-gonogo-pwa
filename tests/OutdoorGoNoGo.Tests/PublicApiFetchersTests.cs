@@ -181,6 +181,111 @@ public sealed class PublicApiFetchersTests : IDisposable
         Assert.NotNull(bukhansan.Sunset);         // SunCalc 로컬 계산!
     }
 
+    [Fact]
+    public async Task KmaFetcher_Caches48HourResponsePerGrid_MakingOnlyOneHttpCallAcrossHours()
+    {
+        var httpCalls = 0;
+        const string json =
+            """
+            {
+              "response": {
+                "body": {
+                  "items": {
+                    "item": [
+                      { "category": "TMP", "fcstDate": "20260510", "fcstTime": "0900", "fcstValue": "18.0" },
+                      { "category": "WSD", "fcstDate": "20260510", "fcstTime": "0900", "fcstValue": "3.1" },
+                      { "category": "PCP", "fcstDate": "20260510", "fcstTime": "0900", "fcstValue": "강수없음" },
+                      { "category": "TMP", "fcstDate": "20260510", "fcstTime": "1200", "fcstValue": "22.5" },
+                      { "category": "WSD", "fcstDate": "20260510", "fcstTime": "1200", "fcstValue": "5.4" },
+                      { "category": "PCP", "fcstDate": "20260510", "fcstTime": "1200", "fcstValue": "1.5mm" }
+                    ]
+                  }
+                }
+              }
+            }
+            """;
+
+        var handler = new StubHttpMessageHandler(_ =>
+        {
+            Interlocked.Increment(ref httpCalls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 5, 10, 0, 15, 0, TimeSpan.Zero));
+        using var http = new HttpClient(handler);
+        var fetcher = new KmaForecastFetcher(http, "test-key", fakeTime);
+        var spot = SpotCatalog.ById["seoul-bukhansan"];
+
+        var h09 = new DateTimeOffset(2026, 5, 10, 0, 0, 0, TimeSpan.Zero); // 09:00 KST
+        var h12 = h09.AddHours(3);                                        // 12:00 KST
+
+        var res1 = await fetcher.FetchAsync([spot], h09);
+        var res2 = await fetcher.FetchAsync([spot], h12);
+
+        Assert.Equal(1, httpCalls);
+        var ok1 = Assert.IsType<AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Ok>(res1);
+        var ok2 = Assert.IsType<AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Ok>(res2);
+        Assert.Equal(18.0, ok1.Data[spot.Id].TempC);
+        Assert.Equal(22.5, ok2.Data[spot.Id].TempC);
+        Assert.Equal(1.5, ok2.Data[spot.Id].PrecipMmH);
+    }
+
+    [Fact]
+    public async Task CompositeSource_WithoutKhoaKey_SkipsKhoaCalls_UsesKmaCoastalWave_AndIsNotEstimated()
+    {
+        var nowUtc = new DateTimeOffset(2026, 5, 10, 0, 15, 0, TimeSpan.Zero);
+        var targetUtc = new DateTimeOffset(2026, 5, 10, 0, 0, 0, TimeSpan.Zero);
+        var fakeTime = new FakeTimeProvider(nowUtc);
+
+        using var store = new SqliteSnapshotStore(_dbPath);
+        await store.EnsureInitializedAsync();
+
+        var khoaCalls = 0;
+        var kmaHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"response":{"body":{"items":{"item":[{"category":"TMP","fcstDate":"20260510","fcstTime":"0900","fcstValue":"19.0"},{"category":"WSD","fcstDate":"20260510","fcstTime":"0900","fcstValue":"4.0"},{"category":"PCP","fcstDate":"20260510","fcstTime":"0900","fcstValue":"강수없음"},{"category":"WAV","fcstDate":"20260510","fcstTime":"0900","fcstValue":"1.2"}]}}}}""",
+                Encoding.UTF8, "application/json")
+        });
+        var airHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"response":{"body":{"items":[{"stationName":"해운대구","pm25Value":"14"}]}}}""", Encoding.UTF8, "application/json")
+        });
+        var khoaHandler = new StubHttpMessageHandler(_ =>
+        {
+            Interlocked.Increment(ref khoaCalls);
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        });
+        var kfsHandler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"response":{"body":{"items":{"item":[{"meanavg":"35"}]}}}}""", Encoding.UTF8, "application/json")
+        });
+
+        using var kmaHttp = new HttpClient(kmaHandler);
+        using var airHttp = new HttpClient(airHandler);
+        using var khoaHttp = new HttpClient(khoaHandler);
+        using var kfsHttp = new HttpClient(kfsHandler);
+
+        var composite = new CompositePublicApiConditionSource(
+            new KmaForecastFetcher(kmaHttp, "k", fakeTime),
+            new AirKoreaFetcher(airHttp, "k", fakeTime),
+            new KhoaOceanFetcher(khoaHttp, string.Empty, fakeTime), // 바다누리 키 미설정
+            new KfsFireRiskFetcher(kfsHttp, "k", fakeTime),
+            store,
+            fakeTime,
+            NullLogger<CompositePublicApiConditionSource>.Instance);
+
+        var snapshots = await composite.FetchAsync(targetUtc);
+
+        Assert.Equal(0, khoaCalls);
+        var busan = snapshots.Single(static s => s.SpotId == "busan-haeundae");
+        Assert.Equal(1.2, busan.WaveM);
+        Assert.False(busan.IsEstimated);
+    }
+
     private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

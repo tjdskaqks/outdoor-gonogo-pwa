@@ -5,10 +5,15 @@ using OutdoorGoNoGo.App.Domain;
 
 namespace OutdoorGoNoGo.App.Data.PublicApi;
 
-public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
+public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey, TimeProvider? timeProvider = null)
 {
     private static readonly TimeSpan KstOffset = TimeSpan.FromHours(9);
+    private static readonly TimeSpan CacheWindow = TimeSpan.FromMinutes(50);
     private static readonly Encoding EucKr;
+
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly Lock _cacheLock = new();
+    private readonly Dictionary<(int Nx, int Ny), CachedGridForecast> _gridCache = [];
 
     static KmaForecastFetcher()
     {
@@ -76,10 +81,11 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
         DateTimeOffset targetHourUtc,
         CancellationToken ct = default)
     {
+        var nowUtc = _timeProvider.GetUtcNow();
         var targetKst = targetHourUtc.ToOffset(KstOffset);
         var targetDate = targetKst.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
         var targetTime = targetKst.ToString("HH00", CultureInfo.InvariantCulture);
-        var (baseDate, baseTime) = ResolveBaseDateTime(targetKst);
+        var (baseDate, baseTime) = ResolveBaseDateTime(nowUtc.ToOffset(KstOffset));
 
         Dictionary<(int Nx, int Ny), KmaSpotObservation> byGrid = [];
         try
@@ -87,22 +93,43 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
             foreach (var group in spots.GroupBy(static s => (s.Nx, s.Ny)))
             {
                 ct.ThrowIfCancellationRequested();
-                var (nx, ny) = group.Key;
-                var url = $"https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst" +
-                          $"?serviceKey={Uri.EscapeDataString(serviceKey)}&numOfRows=300&pageNo=1&dataType=JSON" +
-                          $"&base_date={baseDate}&base_time={baseTime}&nx={nx}&ny={ny}";
+                var gridKey = group.Key;
 
-                using var response = await httpClient.GetAsync(url, ct);
-                if (!response.IsSuccessStatusCode)
+                Dictionary<(string Date, string Time), KmaSpotObservation>? slots = null;
+                using (_cacheLock.EnterScope())
                 {
-                    var code = (int)response.StatusCode;
-                    // 4xx/429 포함 비정상 응답 시 재시도 없이 즉시 Failed 반환(쿼터 보호)
-                    return new AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Failed("KMA", $"HTTP {code}", code);
+                    if (_gridCache.TryGetValue(gridKey, out var cached) && nowUtc - cached.FetchedAt < CacheWindow)
+                    {
+                        slots = cached.Slots;
+                    }
                 }
 
-                var payload = await ReadStringWithEucKrFallbackAsync(response, ct);
-                var obs = ParseGridObservation(payload, targetDate, targetTime);
-                byGrid[(nx, ny)] = obs;
+                if (slots is null)
+                {
+                    // 1회 호출로 향후 48~72시간 예보 전체(numOfRows=700)를 받아 격자당 호출을 1회로 압축
+                    var url = $"https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst" +
+                              $"?serviceKey={Uri.EscapeDataString(serviceKey)}&numOfRows=700&pageNo=1&dataType=JSON" +
+                              $"&base_date={baseDate}&base_time={baseTime}&nx={gridKey.Nx}&ny={gridKey.Ny}";
+
+                    using var response = await httpClient.GetAsync(url, ct);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        var code = (int)response.StatusCode;
+                        return new AgencyFetchResult<IReadOnlyDictionary<string, KmaSpotObservation>>.Failed("KMA", $"HTTP {code}", code);
+                    }
+
+                    var payload = await ReadStringWithEucKrFallbackAsync(response, ct);
+                    slots = ParseAllSlots(payload);
+
+                    using (_cacheLock.EnterScope())
+                    {
+                        _gridCache[gridKey] = new CachedGridForecast(nowUtc, slots);
+                    }
+                }
+
+                byGrid[gridKey] = slots.TryGetValue((targetDate, targetTime), out var matched)
+                    ? matched
+                    : new KmaSpotObservation(null, null, null, null, false);
             }
 
             Dictionary<string, KmaSpotObservation> bySpot = new(spots.Count, StringComparer.OrdinalIgnoreCase);
@@ -151,12 +178,9 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
         }
     }
 
-    private static KmaSpotObservation ParseGridObservation(string json, string targetDate, string targetTime)
+    private static Dictionary<(string Date, string Time), KmaSpotObservation> ParseAllSlots(string json)
     {
-        double? wind = null;
-        double? precip = null;
-        double? temp = null;
-        double? wave = null;
+        Dictionary<(string Date, string Time), MutableSlot> tempSlots = [];
 
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("response", out var resp)
@@ -165,17 +189,23 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
             || !items.TryGetProperty("item", out var itemArray)
             || itemArray.ValueKind != JsonValueKind.Array)
         {
-            return new KmaSpotObservation(null, null, null, null, false);
+            return [];
         }
 
         foreach (var item in itemArray.EnumerateArray())
         {
             var fcstDate = item.TryGetProperty("fcstDate", out var fd) ? fd.GetString() : null;
             var fcstTime = item.TryGetProperty("fcstTime", out var ft) ? ft.GetString() : null;
-            if (!string.Equals(fcstDate, targetDate, StringComparison.Ordinal)
-                || !string.Equals(fcstTime, targetTime, StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(fcstDate) || string.IsNullOrWhiteSpace(fcstTime))
             {
                 continue;
+            }
+
+            var key = (fcstDate, fcstTime);
+            if (!tempSlots.TryGetValue(key, out var slot))
+            {
+                slot = new MutableSlot();
+                tempSlots[key] = slot;
             }
 
             var category = item.TryGetProperty("category", out var cat) ? cat.GetString() : null;
@@ -184,30 +214,35 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
             switch (category)
             {
                 case "TMP":
-                    temp = ParseNumericValue(value);
+                    slot.Temp = ParseNumericValue(value);
                     break;
                 case "WSD":
-                    wind = ParseNumericValue(value);
+                    slot.Wind = ParseNumericValue(value);
                     break;
                 case "PCP":
-                    precip = ParsePrecipitation(value);
+                    slot.Precip = ParsePrecipitation(value);
                     break;
                 case "WAV":
                     var parsedWave = ParseNumericValue(value);
                     if (parsedWave is > 0.0)
                     {
-                        wave = parsedWave;
+                        slot.Wave = parsedWave;
                     }
                     break;
             }
         }
 
-        return new KmaSpotObservation(wind, precip, temp, wave, false);
+        Dictionary<(string Date, string Time), KmaSpotObservation> results = new(tempSlots.Count);
+        foreach (var (key, slot) in tempSlots)
+        {
+            results[key] = new KmaSpotObservation(slot.Wind, slot.Precip, slot.Temp, slot.Wave, false);
+        }
+
+        return results;
     }
 
     private static (string BaseDate, string BaseTime) ResolveBaseDateTime(DateTimeOffset kst)
     {
-        // 기상청 단기예보 발표 시각: 02, 05, 08, 11, 14, 17, 20, 23시 (+15분 지연 고려)
         var adjusted = kst.AddMinutes(-15);
         int[] baseHours = [23, 20, 17, 14, 11, 8, 5, 2];
         foreach (var bh in baseHours)
@@ -220,5 +255,15 @@ public sealed class KmaForecastFetcher(HttpClient httpClient, string serviceKey)
 
         var prevDay = adjusted.AddDays(-1);
         return (prevDay.ToString("yyyyMMdd", CultureInfo.InvariantCulture), "2300");
+    }
+
+    private sealed record CachedGridForecast(DateTimeOffset FetchedAt, Dictionary<(string Date, string Time), KmaSpotObservation> Slots);
+
+    private sealed class MutableSlot
+    {
+        public double? Wind;
+        public double? Precip;
+        public double? Temp;
+        public double? Wave;
     }
 }

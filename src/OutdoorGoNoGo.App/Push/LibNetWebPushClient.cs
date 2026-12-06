@@ -9,7 +9,7 @@ namespace OutdoorGoNoGo.App.Push;
 /// </summary>
 public sealed class LibNetWebPushClient(
     HttpClient httpClient,
-    IConfiguration configuration,
+    SqliteVapidKeyStore vapidKeyStore,
     ILogger<LibNetWebPushClient> logger) : IWebPushClient
 {
     public const string ContentEncodingStandard = "aes128gcm";
@@ -19,19 +19,11 @@ public sealed class LibNetWebPushClient(
         string payloadJson,
         CancellationToken ct = default)
     {
-        var publicKey = configuration["Vapid:PublicKey"];
-        var privateKey = configuration["Vapid:PrivateKey"];
-        var subject = configuration["Vapid:Subject"] ?? "mailto:admin@outdoor-gonogo.local";
-
-        if (string.IsNullOrWhiteSpace(publicKey) || string.IsNullOrWhiteSpace(privateKey))
-        {
-            logger.LogWarning("VAPID 키가 설정되지 않아 Web Push 발송을 건너뜁니다.");
-            return PushSendResult.Failed;
-        }
+        var keys = await vapidKeyStore.GetOrCreateAsync(ct);
 
         var client = new PushServiceClient(httpClient)
         {
-            DefaultAuthentication = new VapidAuthentication(publicKey, privateKey) { Subject = subject },
+            DefaultAuthentication = new VapidAuthentication(keys.PublicKey, keys.PrivateKey) { Subject = keys.Subject },
             DefaultAuthenticationScheme = VapidAuthenticationScheme.Vapid
         };
 

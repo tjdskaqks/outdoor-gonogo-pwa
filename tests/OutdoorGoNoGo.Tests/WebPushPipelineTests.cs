@@ -1,4 +1,6 @@
+using Lib.Net.Http.WebPush.Authentication;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using OutdoorGoNoGo.App.Data;
@@ -105,6 +107,42 @@ public sealed class WebPushPipelineTests : IDisposable
         var remaining = await subStore.GetAllAsync();
         Assert.Single(remaining);
         Assert.Equal(activeSub.Endpoint, remaining[0].Endpoint);
+    }
+
+    [Fact]
+    public async Task SqliteVapidKeyStore_AutoGeneratesAndPersistsValidP256VapidKeys()
+    {
+        var emptyConfig = new ConfigurationBuilder().Build();
+        using var keyStore = new SqliteVapidKeyStore(_dbPath, emptyConfig);
+
+        var first = await keyStore.GetOrCreateAsync();
+        var second = await keyStore.GetOrCreateAsync();
+
+        Assert.Equal(first, second);
+        Assert.False(string.IsNullOrWhiteSpace(first.PublicKey));
+        Assert.False(string.IsNullOrWhiteSpace(first.PrivateKey));
+
+        var pubBytes = DecodeBase64Url(first.PublicKey);
+        var privBytes = DecodeBase64Url(first.PrivateKey);
+        Assert.Equal(65, pubBytes.Length);
+        Assert.Equal(0x04, pubBytes[0]);
+        Assert.Equal(32, privBytes.Length);
+
+        // Must be directly usable by Lib.Net.Http.WebPush VapidAuthentication
+        var auth = new VapidAuthentication(first.PublicKey, first.PrivateKey) { Subject = first.Subject };
+        Assert.Equal(first.PublicKey, auth.PublicKey);
+    }
+
+    private static byte[] DecodeBase64Url(string input)
+    {
+        var padded = input.Replace('-', '+').Replace('_', '/');
+        padded += (padded.Length % 4) switch
+        {
+            2 => "==",
+            3 => "=",
+            _ => ""
+        };
+        return Convert.FromBase64String(padded);
     }
 
     private sealed class FakeWebPushClient(Func<string, PushSendResult> handler) : IWebPushClient
