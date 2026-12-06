@@ -60,6 +60,9 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+app.MapGet("/health", (TimeProvider clock) =>
+    Results.Ok(new HealthStatusResponse("ok", clock.GetUtcNow())));
+
 app.MapGet("/api/push/vapid-public-key", (IConfiguration config) =>
 {
     var key = config["Vapid:PublicKey"] ?? string.Empty;

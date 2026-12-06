@@ -10,4 +10,7 @@ namespace OutdoorGoNoGo.App.Data;
 [JsonSerializable(typeof(PushSubscribeRequest))]
 [JsonSerializable(typeof(PushUnsubscribeRequest))]
 [JsonSerializable(typeof(VapidPublicKeyResponse))]
+[JsonSerializable(typeof(HealthStatusResponse))]
 public sealed partial class AppJsonContext : JsonSerializerContext;
+
+public sealed record HealthStatusResponse(string Status, DateTimeOffset UtcNow);
